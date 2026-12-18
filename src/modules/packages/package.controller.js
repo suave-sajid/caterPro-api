@@ -1,0 +1,72 @@
+import asyncHandler from '../../utils/asyncHandler.js';
+import { success } from '../../utils/apiResponse.js';
+import packageService from './package.service.js';
+
+export function createPackageController(service = packageService) {
+  return {
+    create: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.create(req.body, req.auth);
+      res.status(201).json(success('Package created.', cateringPackage));
+    }),
+
+    listPublished: asyncHandler(async (req, res) => {
+      const result = await service.listPublished(req.validatedQuery);
+      res.status(200).json(success('Packages retrieved.', result));
+    }),
+
+    getById: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.getById(req.params.id, req.auth);
+      res.status(200).json(success('Package retrieved.', cateringPackage));
+    }),
+
+    listMine: asyncHandler(async (req, res) => {
+      const result = await service.listMine(req.validatedQuery, req.auth);
+      res.status(200).json(success('Your packages retrieved.', result));
+    }),
+
+    update: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.updateOwned(
+        req.params.id,
+        req.body,
+        req.auth,
+      );
+      res.status(200).json(success('Package updated.', cateringPackage));
+    }),
+
+    archive: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.archiveOwned(req.params.id, req.auth);
+      res.status(200).json(success('Package archived.', cateringPackage));
+    }),
+
+    addMenuItem: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.addMenuItem(
+        req.params.id,
+        req.body,
+        req.auth,
+      );
+      res.status(201).json(success('Menu item added.', cateringPackage));
+    }),
+
+    updateMenuItem: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.updateMenuItem(
+        req.params.id,
+        req.params.menuItemId,
+        req.body,
+        req.auth,
+      );
+      res.status(200).json(success('Menu item updated.', cateringPackage));
+    }),
+
+    removeMenuItem: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.removeMenuItem(
+        req.params.id,
+        req.params.menuItemId,
+        req.auth,
+      );
+      res.status(200).json(success('Menu item removed.', cateringPackage));
+    }),
+  };
+}
+
+const controller = createPackageController();
+export default controller;

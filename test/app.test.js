@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import app from '../src/app.js';
+
+test('main app mounts health, category, and package routes with CORS', async () => {
+  const server = app.listen(0);
+  await once(server, 'listening');
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const health = await fetch(`${baseUrl}/api/v1/health`);
+    const healthBody = await health.json();
+    assert.equal(health.status, 503);
+    assert.equal(healthBody.error.code, 'DATABASE_UNAVAILABLE');
+
+    const category = await fetch(`${baseUrl}/api/v1/categories/not-an-id`);
+    assert.equal(category.status, 400);
+    assert.equal((await category.json()).error.code, 'VALIDATION_ERROR');
+
+    const cateringPackage = await fetch(`${baseUrl}/api/v1/packages/not-an-id`);
+    assert.equal(cateringPackage.status, 400);
+    assert.equal((await cateringPackage.json()).error.code, 'VALIDATION_ERROR');
+
+    const preflight = await fetch(`${baseUrl}/api/v1/packages`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization',
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(
+      preflight.headers.get('access-control-allow-origin'),
+      'http://localhost:5173',
+    );
+    assert.match(preflight.headers.get('access-control-allow-headers'), /authorization/i);
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+});

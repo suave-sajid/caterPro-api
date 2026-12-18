@@ -5,6 +5,20 @@ export default function errorHandler(error, req, res, next) {
     return next(error);
   }
 
+  if (error.code === 11000) {
+    error.statusCode = 409;
+    error.code = 'DUPLICATE_RESOURCE';
+    error.message = 'A resource with those values already exists.';
+    error.isOperational = true;
+  }
+
+  if (error.name === 'ValidationError') {
+    error.statusCode = 400;
+    error.code = 'VALIDATION_ERROR';
+    error.message = 'The submitted data is invalid.';
+    error.isOperational = true;
+  }
+
   const candidateStatusCode = error.statusCode || error.status;
   const statusCode = Number.isInteger(candidateStatusCode)
     && candidateStatusCode >= 400
@@ -30,6 +44,7 @@ export default function errorHandler(error, req, res, next) {
           : statusCode < 500
             ? 'BAD_REQUEST'
             : 'INTERNAL_SERVER_ERROR',
+        ...(isOperational && error.details ? { details: error.details } : {}),
       },
     ),
   );

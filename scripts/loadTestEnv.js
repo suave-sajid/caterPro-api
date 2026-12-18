@@ -1,0 +1,10 @@
+process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/caterpro-test';
+process.env.PORT = '3000';
+process.env.CORS_ORIGIN = 'http://localhost:5173';
+process.env.JWT_ALGORITHM = 'HS256';
+process.env.JWT_ISSUER = 'https://issuer.test';
+process.env.JWT_AUDIENCE = 'caterpro-api-test';
+process.env.JWT_ROLE_CLAIM = 'role';
+process.env.JWT_SHARED_SECRET = 'test-secret-for-caterpro-jwt-verification';
+delete process.env.JWT_JWKS_URL;
+delete process.env.JWT_PUBLIC_KEY;

@@ -1,40 +1,53 @@
 # CaterPro API
 
-Initial backend foundation for the CaterPro modular monolith.
+CaterPro's Express modular monolith uses JavaScript ES modules, MongoDB, and Mongoose. Phase 2 provides category and catering-package APIs. Authentication is performed by verifying frontend-issued bearer JWTs; the API does not issue tokens or integrate Better Auth.
 
 ## Requirements
 
 - Node.js 20.19 or newer
-- MongoDB, locally or through a MongoDB connection URI
+- MongoDB, including MongoDB Atlas
+- A JWT issuer that publishes a JWKS endpoint or provides the API with a verification key
 
-## Run locally
+## Configure and run
 
-1. Open a terminal in `caterpro-api`.
-2. Install dependencies:
+1. Install packages:
 
    ```powershell
    npm install
    ```
 
-3. Copy `.env.example` to `.env` and set `MONGODB_URI` to your MongoDB connection string.
-4. Start the server in development mode:
+2. If `.env` does not exist, copy `.env.example` to `.env`. Otherwise, add the missing settings to your existing `.env` without overwriting its MongoDB Atlas URI. Set `JWT_ISSUER`, `JWT_AUDIENCE`, and the JWT verification source to match the frontend's token issuer. Configure `CORS_ORIGIN` for the frontend origin.
+3. Ensure the JWT contains a string `sub` claim and a role claim. By default the role claim is `role`, with values `admin`, `catering_manager`, or another customer role. Set `JWT_ROLE_CLAIM`, `JWT_ADMIN_ROLE`, and `JWT_MANAGER_ROLE` if the token uses different names.
+4. Start the server:
 
    ```powershell
    npm run dev
    ```
 
-   Use `npm start` for a normal server start.
+   `npm start` runs without the file watcher. The API connects to MongoDB before listening.
 
-The API connects to MongoDB before it starts listening. The default port is `3000`. Set `CORS_ORIGIN` to `*` or a comma-separated list of allowed origins.
+### JWT verification configuration
 
-## Verify
+Set `JWT_ALGORITHM` to `RS256`, `ES256`, or `HS256`; configure exactly one verification source:
 
-Request the health endpoint:
+- `JWT_JWKS_URL` for an issuer's JWKS endpoint (recommended for separate frontend/backend deployments).
+- `JWT_PUBLIC_KEY` for a PEM public key with RS256 or ES256.
+- `JWT_SHARED_SECRET` for HS256; it must be at least 32 characters and must remain server-side. Never embed an HS256 signing secret in browser code.
+
+`JWT_ISSUER` and `JWT_AUDIENCE` are required and checked on every token. The frontend must send `Authorization: Bearer <token>`. Public category/package reads do not require a token. Protected browser requests use the configured CORS origins; do not use `*` if the frontend needs a restricted origin policy.
+
+Set the user's role through the trusted identity provider or trusted administrative provisioning. Never accept role or manager ownership from a request body.
+
+## API reference
+
+See [API documentation](docs/api.md) for endpoints, authorization rules, query options, and example requests/responses.
+
+## Tests
+
+Run the automated suite:
 
 ```powershell
-Invoke-RestMethod http://localhost:3000/api/v1/health
+npm test
 ```
 
-When MongoDB is connected, the endpoint responds with HTTP 200 and a JSON envelope containing `success`, `message`, `data`, and `error`. If the database becomes unavailable after startup, it responds with HTTP 503.
-
-Unknown routes return a standardized HTTP 404 response.
+The test suite uses Node's built-in test runner and does not connect to MongoDB.
