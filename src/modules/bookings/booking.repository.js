@@ -1,4 +1,5 @@
 import Booking from './booking.model.js';
+import CateringPackage from '../packages/package.model.js';
 
 function buildPagination(totalCount, page, limit) {
   return {
@@ -7,6 +8,60 @@ function buildPagination(totalCount, page, limit) {
     totalPages: Math.ceil(totalCount / limit),
     pageSize: limit,
   };
+}
+
+export function buildCustomerBookingCountPipeline(customerIds) {
+  return [
+    { $match: { customerId: { $in: customerIds } } },
+    {
+      $group: {
+        _id: '$customerId',
+        totalBookings: { $sum: 1 },
+      },
+    },
+  ];
+}
+
+export function buildCustomerBookingHistoryPipeline(
+  customerId,
+  { page, limit },
+  packageCollectionName = 'cateringpackages',
+) {
+  return [
+    { $match: { customerId } },
+    {
+      $facet: {
+        items: [
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: packageCollectionName,
+              localField: 'packageId',
+              foreignField: '_id',
+              as: 'package',
+            },
+          },
+          { $unwind: { path: '$package', preserveNullAndEmptyArrays: true } },
+          {
+            $project: {
+              _id: 0,
+              id: { $toString: '$_id' },
+              packageName: { $ifNull: ['$package.name', 'Removed package'] },
+              eventDate: 1,
+              guestCount: 1,
+              totalPrice: 1,
+              bookingStatus: 1,
+              paymentStatus: 1,
+              createdAt: 1,
+            },
+          },
+        ],
+        total: [{ $count: 'count' }],
+      },
+    },
+  ];
 }
 
 async function findPage(bookingModel, filter, { page, limit }) {
@@ -87,7 +142,10 @@ export function buildCustomerDashboardPipeline(customerId) {
   ];
 }
 
-export function createBookingRepository({ bookingModel = Booking } = {}) {
+export function createBookingRepository({
+  bookingModel = Booking,
+  packages = CateringPackage,
+} = {}) {
   return {
     create(data) {
       return bookingModel.create(data);
@@ -103,6 +161,30 @@ export function createBookingRepository({ bookingModel = Booking } = {}) {
 
     listForCustomer(customerId, pagination) {
       return findPage(bookingModel, { customerId }, pagination);
+    },
+
+    countByCustomerIds(customerIds) {
+      if (customerIds.length === 0) return Promise.resolve([]);
+      return bookingModel.aggregate(buildCustomerBookingCountPipeline(customerIds));
+    },
+
+    async listCustomerHistory(customerId, pagination) {
+      const [result = {}] = await bookingModel.aggregate(
+        buildCustomerBookingHistoryPipeline(
+          customerId,
+          pagination,
+          packages.collection.name,
+        ),
+      );
+      const totalCount = result.total?.[0]?.count ?? 0;
+      return {
+        items: result.items ?? [],
+        pagination: buildPagination(
+          totalCount,
+          pagination.page,
+          pagination.limit,
+        ),
+      };
     },
 
     async dashboardForCustomer(customerId) {

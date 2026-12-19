@@ -23,6 +23,7 @@ function toPublicUser(user) {
     id: String(user.id ?? user._id),
     name: typeof user.name === 'string' ? user.name : null,
     email: typeof user.email === 'string' ? user.email : null,
+    image: typeof user.image === 'string' ? user.image : null,
     role: typeof user.role === 'string' ? user.role : null,
     banned: user.banned === true,
     active: user.banned !== true,

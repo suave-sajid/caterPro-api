@@ -33,6 +33,19 @@ export function createAdminController(service = adminService) {
       const bookings = await service.listAwaitingPayment(req.validatedQuery);
       res.status(200).json(success('Completed bookings awaiting payment retrieved.', bookings));
     }),
+
+    listCustomers: asyncHandler(async (req, res) => {
+      const customers = await service.listCustomers(req.validatedQuery);
+      res.status(200).json(success('Customers retrieved.', customers));
+    }),
+
+    getCustomerDetails: asyncHandler(async (req, res) => {
+      const customer = await service.getCustomerDetails(
+        req.params.id,
+        req.validatedQuery,
+      );
+      res.status(200).json(success('Customer details retrieved.', customer));
+    }),
   };
 }
 

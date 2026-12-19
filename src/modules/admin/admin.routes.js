@@ -4,6 +4,9 @@ import validateRequest from '../../middleware/validateRequest.js';
 import adminController from './admin.controller.js';
 import {
   awaitingPaymentQuerySchema,
+  customerBookingHistoryQuerySchema,
+  customerIdParamsSchema,
+  customerListQuerySchema,
   transactionIdParamsSchema,
   transactionListQuerySchema,
 } from './admin.validation.js';
@@ -19,6 +22,19 @@ export function createAdminRouter({
   router.get('/dashboard', ...adminOnly, controller.dashboardSummary);
   router.get('/overview', ...adminOnly, controller.overview);
   router.get('/analytics', ...adminOnly, controller.analytics);
+  router.get(
+    '/customers',
+    ...adminOnly,
+    validateRequest(customerListQuerySchema, 'query'),
+    controller.listCustomers,
+  );
+  router.get(
+    '/customers/:id',
+    ...adminOnly,
+    validateRequest(customerIdParamsSchema, 'params'),
+    validateRequest(customerBookingHistoryQuerySchema, 'query'),
+    controller.getCustomerDetails,
+  );
   router.get(
     '/transactions/awaiting-payment',
     ...adminOnly,

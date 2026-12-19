@@ -15,6 +15,7 @@ function createHarness() {
     ['manager-1', {
       id: 'manager-1',
       name: 'Manager One',
+      image: 'https://example.com/manager.png',
       role: 'Catering Manager',
       banned: false,
     }],
@@ -66,6 +67,7 @@ test('admin user service supports manager authorization, safe role updates, and 
   await service.setManagerActive('customer-1', false);
   assert.equal(users.get('customer-1').banned, true);
   assert.equal((await service.getById('customer-1')).active, false);
+  assert.equal((await service.getById('manager-1')).image, 'https://example.com/manager.png');
   await service.setManagerActive('customer-1', true);
   assert.equal(users.get('customer-1').banned, false);
 

@@ -59,6 +59,7 @@ test('user repository searches, filters roles and status, and paginates safely',
   });
 
   const filter = calls.find(([name]) => name === 'find')[1];
+  const projection = calls.find(([name]) => name === 'find')[2].projection;
   assert.deepEqual(filter.role.$in, [
     'Catering Manager',
     'catering manager',
@@ -69,6 +70,7 @@ test('user repository searches, filters roles and status, and paginates safely',
   ]);
   assert.equal(filter.banned, true);
   assert.equal(filter.$or[0].name.source, 'a\\.\\*');
+  assert.equal(projection.image, 1);
   assert.equal(calls.find(([name]) => name === 'skip')[1], 5);
   assert.equal(result.pagination.pageSize, 5);
   assert.equal(result.items[0].id, 'manager-1');

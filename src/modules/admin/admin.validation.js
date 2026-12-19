@@ -14,6 +14,18 @@ export const transactionListQuerySchema = z.object({
 
 export const awaitingPaymentQuerySchema = z.object(paginationFields).strict();
 
+export const customerListQuerySchema = z.object({
+  ...paginationFields,
+  search: z.string().trim().min(1).max(100).optional(),
+  status: z.enum(['active', 'inactive']).optional(),
+}).strict();
+
+export const customerBookingHistoryQuerySchema = z.object(paginationFields).strict();
+
+export const customerIdParamsSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+}).strict();
+
 export const transactionIdParamsSchema = z.object({
   id: objectId,
 }).strict();

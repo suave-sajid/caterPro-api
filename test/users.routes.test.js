@@ -42,6 +42,7 @@ test('admin can list paginated basic user details without sensitive fields', asy
             _id: 'user-1',
             name: 'Taylor Example',
             email: 'taylor@example.com',
+            image: 'https://example.com/avatar.png',
             role: 'Customer',
             banned: true,
             createdAt: new Date('2026-01-02T00:00:00.000Z'),
@@ -73,6 +74,7 @@ test('admin can list paginated basic user details without sensitive fields', asy
         'id',
         'name',
         'email',
+        'image',
         'role',
         'banned',
         'active',
@@ -80,6 +82,7 @@ test('admin can list paginated basic user details without sensitive fields', asy
       ]);
       assert.equal(result.items[0].id, 'user-1');
       assert.equal(result.items[0].name, 'Taylor Example');
+      assert.equal(result.items[0].image, 'https://example.com/avatar.png');
       assert.equal(result.items[0].banned, true);
       assert.equal(result.items[0].active, false);
       assert.equal(result.items[0].password, undefined);
