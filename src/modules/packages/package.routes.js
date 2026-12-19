@@ -1,10 +1,5 @@
 import express from 'express';
-import config from '../../config/env.js';
-import {
-  authenticate,
-  optionalAuthenticate,
-  requireRole,
-} from '../../middleware/auth.js';
+import authenticateSession, { requireRole } from '../../middleware/authenticate.js';
 import validateRequest from '../../middleware/validateRequest.js';
 import packageController from './package.controller.js';
 import {
@@ -20,14 +15,10 @@ import {
 
 export function createPackageRouter({
   controller = packageController,
-  authenticateMiddleware = authenticate,
-  optionalAuthenticateMiddleware = optionalAuthenticate,
+  authenticate = authenticateSession,
+  authorize = requireRole,
 } = {}) {
   const router = express.Router();
-  const requireManager = [
-    authenticateMiddleware,
-    requireRole(config.jwtManagerRole),
-  ];
 
   router.get(
     '/',
@@ -36,52 +27,58 @@ export function createPackageRouter({
   );
   router.get(
     '/mine',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(managerPackageQuerySchema, 'query'),
     controller.listMine,
   );
   router.post(
     '/',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(createPackageSchema),
     controller.create,
   );
   router.get(
     '/:id',
-    optionalAuthenticateMiddleware,
     validateRequest(packageIdParamsSchema, 'params'),
     controller.getById,
   );
   router.post(
     '/:id/menu-items',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(packageIdParamsSchema, 'params'),
     validateRequest(createMenuItemSchema),
     controller.addMenuItem,
   );
   router.patch(
     '/:id/menu-items/:menuItemId',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(menuItemParamsSchema, 'params'),
     validateRequest(updateMenuItemSchema),
     controller.updateMenuItem,
   );
   router.delete(
     '/:id/menu-items/:menuItemId',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(menuItemParamsSchema, 'params'),
     controller.removeMenuItem,
   );
   router.patch(
     '/:id',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(packageIdParamsSchema, 'params'),
     validateRequest(updatePackageSchema),
     controller.update,
   );
   router.delete(
     '/:id',
-    ...requireManager,
+    authenticate,
+    authorize('catering-manager'),
     validateRequest(packageIdParamsSchema, 'params'),
     controller.archive,
   );

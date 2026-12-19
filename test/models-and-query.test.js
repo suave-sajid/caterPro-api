@@ -16,7 +16,6 @@ test('category and package models declare query and uniqueness indexes', () => {
     keys.normalizedName === 1 && options.unique === true
   )));
   assert.ok(categoryIndexes.some(([keys]) => keys.isActive === 1 && keys.name === 1));
-  assert.ok(packageIndexes.some(([keys]) => keys.managerId === 1 && keys.createdAt === -1));
   assert.ok(packageIndexes.some(([keys]) => (
     keys.status === 1 && keys.categoryId === 1 && keys.pricePerPerson === 1
   )));

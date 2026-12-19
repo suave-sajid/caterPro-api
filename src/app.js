@@ -9,7 +9,10 @@ import packageRoutes from './modules/packages/package.routes.js';
 
 const app = express();
 
-app.use(cors({ origin: config.corsOrigins }));
+app.use(cors({
+  origin: config.corsOrigins,
+  credentials: config.corsOrigins !== '*',
+}));
 app.use(express.json({ limit: '1mb' }));
 
 app.use('/api/v1/health', healthRoutes);

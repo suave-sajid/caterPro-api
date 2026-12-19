@@ -5,7 +5,7 @@ import packageService from './package.service.js';
 export function createPackageController(service = packageService) {
   return {
     create: asyncHandler(async (req, res) => {
-      const cateringPackage = await service.create(req.body, req.auth);
+      const cateringPackage = await service.create(req.body, req.authUser.id);
       res.status(201).json(success('Package created.', cateringPackage));
     }),
 
@@ -15,26 +15,26 @@ export function createPackageController(service = packageService) {
     }),
 
     getById: asyncHandler(async (req, res) => {
-      const cateringPackage = await service.getById(req.params.id, req.auth);
+      const cateringPackage = await service.getById(req.params.id);
       res.status(200).json(success('Package retrieved.', cateringPackage));
     }),
 
     listMine: asyncHandler(async (req, res) => {
-      const result = await service.listMine(req.validatedQuery, req.auth);
-      res.status(200).json(success('Your packages retrieved.', result));
+      const result = await service.listMine(req.validatedQuery, req.authUser.id);
+      res.status(200).json(success('Packages retrieved.', result));
     }),
 
     update: asyncHandler(async (req, res) => {
-      const cateringPackage = await service.updateOwned(
+      const cateringPackage = await service.update(
         req.params.id,
         req.body,
-        req.auth,
+        req.authUser.id,
       );
       res.status(200).json(success('Package updated.', cateringPackage));
     }),
 
     archive: asyncHandler(async (req, res) => {
-      const cateringPackage = await service.archiveOwned(req.params.id, req.auth);
+      const cateringPackage = await service.archive(req.params.id, req.authUser.id);
       res.status(200).json(success('Package archived.', cateringPackage));
     }),
 
@@ -42,7 +42,7 @@ export function createPackageController(service = packageService) {
       const cateringPackage = await service.addMenuItem(
         req.params.id,
         req.body,
-        req.auth,
+        req.authUser.id,
       );
       res.status(201).json(success('Menu item added.', cateringPackage));
     }),
@@ -52,7 +52,7 @@ export function createPackageController(service = packageService) {
         req.params.id,
         req.params.menuItemId,
         req.body,
-        req.auth,
+        req.authUser.id,
       );
       res.status(200).json(success('Menu item updated.', cateringPackage));
     }),
@@ -61,7 +61,7 @@ export function createPackageController(service = packageService) {
       const cateringPackage = await service.removeMenuItem(
         req.params.id,
         req.params.menuItemId,
-        req.auth,
+        req.authUser.id,
       );
       res.status(200).json(success('Menu item removed.', cateringPackage));
     }),

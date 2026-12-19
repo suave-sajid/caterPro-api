@@ -5,18 +5,18 @@ function escapeRegex(value) {
 }
 
 export function buildPackageFilter({
-  managerId,
   status,
   categoryId,
   categoryIds,
   search,
   minPrice,
   maxPrice,
+  managerId,
 }) {
   const filter = {};
 
-  if (managerId) filter.managerId = managerId;
   if (status) filter.status = status;
+  if (managerId) filter.managerId = managerId;
 
   if (categoryIds) {
     const activeMatches = categoryId
@@ -85,16 +85,8 @@ export default {
     return CateringPackage.countDocuments({ categoryId });
   },
 
-  findOwnedById(id, managerId) {
-    return CateringPackage.findOne({ _id: id, managerId }).lean();
-  },
-
-  findPublishedById(id, activeCategoryIds) {
-    return CateringPackage.findOne({
-      _id: id,
-      status: 'published',
-      categoryId: { $in: activeCategoryIds },
-    }).lean();
+  findById(id) {
+    return CateringPackage.findById(id).lean();
   },
 
   listPublished(filters) {
@@ -106,15 +98,12 @@ export default {
     return findPage(filter, filters);
   },
 
-  listByManager(filters) {
-    const filter = buildPackageFilter({
-      ...filters,
-      managerId: filters.managerId,
-    });
+  listAll(filters) {
+    const filter = buildPackageFilter(filters);
     return findPage(filter, filters);
   },
 
-  updateOwned(id, managerId, changes) {
+  updateById(id, managerId, changes) {
     return CateringPackage.findOneAndUpdate(
       { _id: id, managerId, status: { $ne: 'archived' } },
       { $set: changes },
@@ -122,7 +111,7 @@ export default {
     ).lean();
   },
 
-  archiveOwned(id, managerId) {
+  archiveById(id, managerId) {
     return CateringPackage.findOneAndUpdate(
       { _id: id, managerId },
       { $set: { status: 'archived' } },

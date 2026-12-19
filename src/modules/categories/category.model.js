@@ -19,6 +19,11 @@ const categorySchema = new mongoose.Schema({
     maxlength: 1000,
     default: '',
   },
+  image: {
+    type: String,
+    trim: true,
+    default: null,
+  },
   isActive: {
     type: Boolean,
     default: true,

@@ -13,7 +13,7 @@ All routes are prefixed with `/api/v1`. Responses use this envelope:
 
 Errors use `success: false`, `data: null`, and an `error` object containing a stable `code`. Validation failures may include path/message details.
 
-Protected routes accept `Authorization: Bearer <frontend-issued-jwt>`. Tokens must have a valid signature and configured `iss`/`aud` claims, a string `sub`, and a role claim. Defaults are `role=admin` for category writes and `role=catering_manager` for package management. Role claim name and required role values are configurable through environment variables.
+Protected routes validate the incoming Better Auth session cookie against the configured web app's `/api/auth/get-session` endpoint. Requests without a valid session receive `401`; authenticated users without the required role receive `403`.
 
 ## Categories
 
@@ -22,7 +22,7 @@ Protected routes accept `Authorization: Bearer <frontend-issued-jwt>`. Tokens mu
 | GET | `/categories` | Public | Lists active categories |
 | GET | `/categories/:id` | Public | Gets an active category |
 | POST | `/categories` | Admin | Creates a category |
-| PATCH | `/categories/:id` | Admin | Updates its name/description |
+| PATCH | `/categories/:id` | Admin | Updates its name, description, or image |
 | PATCH | `/categories/:id/status` | Admin | Activates/deactivates with `{ "isActive": false }` |
 | DELETE | `/categories/:id` | Admin | Deletes only when no packages reference it |
 
@@ -32,28 +32,30 @@ Create:
 
 ```http
 POST /api/v1/categories
-Authorization: Bearer <admin-jwt>
 Content-Type: application/json
 
 {
   "name": "Buffet",
-  "description": "Buffet catering options"
+  "description": "Buffet catering options",
+  "image": "https://images.example.com/buffet.jpg"
 }
 ```
+
+`image` is an optional HTTP(S) URL returned with category data.
 
 ## Packages
 
 | Method | Path | Access | Behavior |
 |---|---|---|---|
 | GET | `/packages` | Public | Lists published packages in active categories |
-| GET | `/packages/:id` | Public; owner may view own non-public package | Gets package details |
+| GET | `/packages/:id` | Public | Gets published package details |
 | POST | `/packages` | Catering Manager | Creates a draft or published package |
-| GET | `/packages/mine` | Catering Manager | Lists packages owned by the authenticated manager |
-| PATCH | `/packages/:id` | Owner Catering Manager | Updates allowed package fields |
-| DELETE | `/packages/:id` | Owner Catering Manager | Archives; never hard-deletes packages |
-| POST | `/packages/:id/menu-items` | Owner Catering Manager | Adds an embedded menu item |
-| PATCH | `/packages/:id/menu-items/:menuItemId` | Owner Catering Manager | Updates an embedded menu item |
-| DELETE | `/packages/:id/menu-items/:menuItemId` | Owner Catering Manager | Removes an embedded menu item |
+| GET | `/packages/mine` | Catering Manager | Lists packages owned by the current manager |
+| PATCH | `/packages/:id` | Owning Catering Manager | Updates allowed package fields |
+| DELETE | `/packages/:id` | Owning Catering Manager | Archives; never hard-deletes packages |
+| POST | `/packages/:id/menu-items` | Owning Catering Manager | Adds an embedded menu item |
+| PATCH | `/packages/:id/menu-items/:menuItemId` | Owning Catering Manager | Updates an embedded menu item |
+| DELETE | `/packages/:id/menu-items/:menuItemId` | Owning Catering Manager | Removes an embedded menu item |
 
 Package fields:
 
@@ -63,7 +65,7 @@ Package fields:
 - `menuItems` (up to 100 embedded items; each has `name`, `description`, `foodCategory`, optional `image`)
 - `status`: `draft`, `published`, or `archived`
 
-The API derives `managerId` from the verified JWT `sub`; it rejects client-supplied ownership fields. A package can be published only when its category is active. Archived packages remain stored for historical references.
+The API assigns each package the authenticated manager's user ID; clients cannot override it. `/packages/mine` and all package mutations are scoped to that owner. A package can be published only when its category is active. Archived packages remain stored for historical references.
 
 ### Public listing filters and pagination
 
@@ -101,7 +103,7 @@ Paginated responses include total count and page metadata:
         "minimumGuestCount": 15,
         "images": [],
         "menuItems": [],
-        "managerId": "trusted-jwt-subject",
+        "managerId": "manager-1",
         "status": "published",
         "createdAt": "2026-01-01T10:00:00.000Z",
         "updatedAt": "2026-01-01T10:00:00.000Z"
@@ -118,11 +120,10 @@ Paginated responses include total count and page metadata:
 }
 ```
 
-Create a package (the manager ID is deliberately omitted):
+Create a package:
 
 ```http
 POST /api/v1/packages
-Authorization: Bearer <manager-jwt>
 Content-Type: application/json
 
 {
@@ -150,8 +151,8 @@ Content-Type: application/json
 - `200` successful read/update/archive
 - `201` created category/package/menu item
 - `400` invalid input or category assignment
-- `401` missing, invalid, or expired JWT
+- `401` missing or invalid Better Auth session
 - `403` authenticated user lacks the required role
-- `404` resource missing or not owned by the requester
+- `404` resource missing
 - `409` duplicate category, category in use, or archived package mutation
-- `503` remote JWKS verification temporarily unavailable
+- `503` Better Auth session verification is unavailable

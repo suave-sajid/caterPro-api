@@ -103,7 +103,6 @@ const packageSchema = new mongoose.Schema({
 
 packageSchema.index({ normalizedName: 1 });
 packageSchema.index({ status: 1, categoryId: 1, pricePerPerson: 1, createdAt: -1 });
-packageSchema.index({ managerId: 1, createdAt: -1 });
 
 export default mongoose.models.CateringPackage
   || mongoose.model('CateringPackage', packageSchema);

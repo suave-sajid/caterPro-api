@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   categoryStatusSchema,
   createCategorySchema,
+  updateCategorySchema,
 } from '../src/modules/categories/category.validation.js';
 import {
   createPackageSchema,
@@ -25,6 +26,19 @@ test('category schemas validate fields and reject mass-assignment properties', (
     isActive: false,
   }).success, false);
   assert.equal(categoryStatusSchema.safeParse({ isActive: false }).success, true);
+});
+
+test('category image fields accept HTTP URLs and reject other protocols', () => {
+  assert.equal(createCategorySchema.safeParse({
+    name: 'Wedding Catering',
+    image: 'https://images.example.com/wedding.jpg',
+  }).success, true);
+  assert.equal(updateCategorySchema.safeParse({
+    image: 'https://images.example.com/wedding.jpg',
+  }).success, true);
+  assert.equal(updateCategorySchema.safeParse({
+    image: 'data:image/png;base64,abc',
+  }).success, false);
 });
 
 test('package creation applies safe defaults and rejects manager IDs', () => {

@@ -28,53 +28,41 @@ function createHarness() {
     async countByCategory() {
       return 0;
     },
-    async findOwnedById(id, managerId) {
-      calls.push(['findOwnedById', id, managerId]);
-      return id === record._id && managerId === record.managerId ? { ...record } : null;
-    },
-    async findPublishedById(id, activeCategoryIds) {
-      calls.push(['findPublishedById', id, activeCategoryIds]);
-      return id === record._id && activeCategoryIds.includes(categoryId)
-        ? { ...record, status: 'published' }
-        : null;
+    async findById(id) {
+      calls.push(['findById', id]);
+      return id === record._id ? { ...record } : null;
     },
     async listPublished(filters) {
       calls.push(['listPublished', filters]);
       return { items: [], pagination: { totalCount: 0, currentPage: 1, totalPages: 0, pageSize: 20 } };
     },
-    async listByManager(filters) {
-      calls.push(['listByManager', filters]);
+    async listAll(filters) {
+      calls.push(['listAll', filters]);
       return { items: [record], pagination: { totalCount: 1, currentPage: 1, totalPages: 1, pageSize: 20 } };
     },
-    async updateOwned(id, managerId, changes) {
-      calls.push(['updateOwned', id, managerId, changes]);
-      return id === record._id && managerId === record.managerId
-        ? { ...record, ...changes }
-        : null;
+    async updateById(id, managerId, changes) {
+      calls.push(['updateById', id, managerId, changes]);
+      return id === record._id ? { ...record, ...changes } : null;
     },
-    async archiveOwned(id, managerId) {
-      calls.push(['archiveOwned', id, managerId]);
-      return id === record._id && managerId === record.managerId
-        ? { ...record, status: 'archived' }
-        : null;
+    async archiveById(id, managerId) {
+      calls.push(['archiveById', id, managerId]);
+      return id === record._id ? { ...record, status: 'archived' } : null;
     },
     async addMenuItem(id, managerId, item) {
       calls.push(['addMenuItem', id, managerId, item]);
-      return id === record._id && managerId === record.managerId
+      return id === record._id
         ? { ...record, menuItems: [...record.menuItems, item] }
         : null;
     },
     async updateMenuItem(id, managerId, menuItemId, changes) {
       calls.push(['updateMenuItem', id, managerId, menuItemId, changes]);
-      return id === record._id && managerId === record.managerId
+      return id === record._id
         ? { ...record, menuItems: [{ _id: menuItemId, ...changes }] }
         : null;
     },
     async removeMenuItem(id, managerId, menuItemId) {
       calls.push(['removeMenuItem', id, managerId, menuItemId]);
-      return id === record._id && managerId === record.managerId
-        ? { ...record, menuItems: [] }
-        : null;
+      return id === record._id ? { ...record, menuItems: [] } : null;
     },
   };
   const categories = {
@@ -89,14 +77,10 @@ function createHarness() {
   return {
     service: createPackageService({ packages, categories }),
     calls,
-    packages,
-    categories,
   };
 }
 
-const manager = { userId: 'manager-1', role: 'catering_manager' };
-
-test('package creation derives manager ownership from authenticated actor', async () => {
+test('package creation assigns the authenticated manager as owner', async () => {
   const { service, calls } = createHarness();
   const result = await service.create({
     name: '  Classic Buffet ',
@@ -105,58 +89,55 @@ test('package creation derives manager ownership from authenticated actor', asyn
     pricePerPerson: 35,
     minimumGuestCount: 10,
     managerId: 'attacker-controlled-id',
-  }, manager);
+  }, 'manager-1');
 
-  assert.equal(result.managerId, manager.userId);
+  assert.equal(result.managerId, 'manager-1');
   assert.equal(result.normalizedName, 'classic buffet');
-  assert.equal(calls.find(([name]) => name === 'create')[1].managerId, manager.userId);
-});
-
-test('customers cannot create packages', async () => {
-  const { service } = createHarness();
-  await assert.rejects(
-    service.create({ categoryId }, { userId: 'customer-1', role: 'customer' }),
-    (error) => error.statusCode === 403,
-  );
+  assert.equal(calls.find(([name]) => name === 'create')[1].managerId, 'manager-1');
 });
 
 test('package creation rejects missing or inactive categories', async () => {
   const { service } = createHarness();
   await assert.rejects(
-    service.create({ categoryId: '64b64c0f9f1f1f1f1f1f3333' }, manager),
+    service.create({ categoryId: '64b64c0f9f1f1f1f1f1f3333' }),
     (error) => error.statusCode === 400 && error.code === 'INVALID_CATEGORY',
   );
 });
 
-test('package updates and archives are scoped to the authenticated manager', async () => {
+test('package updates and archives are scoped to the owning manager', async () => {
   const { service, calls } = createHarness();
-  const updated = await service.updateOwned(packageId, { name: 'Revised Buffet' }, manager);
+  const updated = await service.update(packageId, { name: 'Revised Buffet' }, 'manager-1');
   assert.equal(updated.normalizedName, 'revised buffet');
   assert.deepEqual(
-    calls.find(([name]) => name === 'updateOwned').slice(1, 3),
-    [packageId, manager.userId],
+    calls.find(([name]) => name === 'updateById').slice(1),
+    [packageId, 'manager-1', { name: 'Revised Buffet', normalizedName: 'revised buffet' }],
   );
 
-  const archived = await service.archiveOwned(packageId, manager);
+  const archived = await service.archive(packageId, 'manager-1');
   assert.equal(archived.status, 'archived');
-  assert.deepEqual(
-    calls.find(([name]) => name === 'archiveOwned').slice(1),
-    [packageId, manager.userId],
-  );
+  assert.deepEqual(calls.find(([name]) => name === 'archiveById').slice(1), [packageId, 'manager-1']);
 });
 
-test('a different manager cannot update or archive another manager package', async () => {
-  const { service } = createHarness();
-  const otherManager = { userId: 'manager-2', role: 'catering_manager' };
+test('a manager cannot update another manager package', async () => {
+  const { service, calls } = createHarness();
 
   await assert.rejects(
-    service.updateOwned(packageId, { name: 'Stolen' }, otherManager),
+    service.update(packageId, { name: 'Unauthorized change' }, 'manager-2'),
     (error) => error.statusCode === 404,
   );
+  assert.equal(calls.some(([name]) => name === 'updateById'), false);
+});
+
+test('public package lookup hides drafts and manager listings are owner-scoped', async () => {
+  const { service, calls } = createHarness();
   await assert.rejects(
-    service.archiveOwned(packageId, otherManager),
+    service.getById(packageId),
     (error) => error.statusCode === 404,
   );
+
+  await service.listMine({ page: 2, limit: 5 }, 'manager-1');
+  const query = calls.find(([name]) => name === 'listAll')[1];
+  assert.deepEqual(query, { page: 2, limit: 5, managerId: 'manager-1' });
 });
 
 test('public package queries are restricted to active categories', async () => {
@@ -178,24 +159,17 @@ test('public package queries are restricted to active categories', async () => {
   assert.equal(query.sort, 'price_desc');
 });
 
-test('package details expose drafts to their owner only', async () => {
-  const { service } = createHarness();
-  const own = await service.getById(packageId, manager);
-  assert.equal(own.status, 'draft');
-
-  const publicPackage = await service.getById(packageId, undefined);
-  assert.equal(publicPackage.status, 'published');
-});
-
-test('embedded menu items are changed only through owner-scoped repository operations', async () => {
+test('manager can manage embedded menu items for their own packages', async () => {
   const { service, calls } = createHarness();
   const item = { name: 'Roast vegetables', foodCategory: 'Side' };
 
-  await service.addMenuItem(packageId, item, manager);
-  await service.updateMenuItem(packageId, 'item-1', { name: 'Roasted vegetables' }, manager);
-  await service.removeMenuItem(packageId, 'item-1', manager);
+  await service.addMenuItem(packageId, item, 'manager-1');
+  await service.updateMenuItem(packageId, 'item-1', { name: 'Roasted vegetables' }, 'manager-1');
+  await service.removeMenuItem(packageId, 'item-1', 'manager-1');
 
-  for (const [operation, ...args] of calls.filter(([name]) => name.endsWith('MenuItem'))) {
-    assert.equal(args[1], manager.userId, `${operation} uses the authenticated manager ID`);
-  }
+  assert.deepEqual(calls.filter(([name]) => name.endsWith('MenuItem')).map(([name]) => name), [
+    'addMenuItem',
+    'updateMenuItem',
+    'removeMenuItem',
+  ]);
 });

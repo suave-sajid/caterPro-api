@@ -1,6 +1,5 @@
 import express from 'express';
-import config from '../../config/env.js';
-import { authenticate, requireRole } from '../../middleware/auth.js';
+import authenticateSession, { requireRole } from '../../middleware/authenticate.js';
 import validateRequest from '../../middleware/validateRequest.js';
 import categoryController from './category.controller.js';
 import {
@@ -12,13 +11,10 @@ import {
 
 export function createCategoryRouter({
   controller = categoryController,
-  authenticateMiddleware = authenticate,
+  authenticate = authenticateSession,
+  authorize = requireRole,
 } = {}) {
   const router = express.Router();
-  const requireAdmin = [
-    authenticateMiddleware,
-    requireRole(config.jwtAdminRole),
-  ];
 
   router.get('/', controller.list);
   router.get(
@@ -28,27 +24,31 @@ export function createCategoryRouter({
   );
   router.post(
     '/',
-    ...requireAdmin,
+    authenticate,
+    authorize('admin'),
     validateRequest(createCategorySchema),
     controller.create,
   );
   router.patch(
     '/:id/status',
-    ...requireAdmin,
+    authenticate,
+    authorize('admin'),
     validateRequest(categoryIdParamsSchema, 'params'),
     validateRequest(categoryStatusSchema),
     controller.setActive,
   );
   router.patch(
     '/:id',
-    ...requireAdmin,
+    authenticate,
+    authorize('admin'),
     validateRequest(categoryIdParamsSchema, 'params'),
     validateRequest(updateCategorySchema),
     controller.update,
   );
   router.delete(
     '/:id',
-    ...requireAdmin,
+    authenticate,
+    authorize('admin'),
     validateRequest(categoryIdParamsSchema, 'params'),
     controller.delete,
   );
