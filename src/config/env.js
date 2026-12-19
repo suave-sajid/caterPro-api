@@ -9,7 +9,7 @@ const envSchema = z.object({
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
     .default('http://localhost:3000'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  CORS_ORIGIN: z.string().trim().default('*'),
+  CORS_ORIGIN: z.string().trim().default('http://localhost:3000'),
 }).superRefine((env, context) => {
   if (
     env.CORS_ORIGIN !== '*'

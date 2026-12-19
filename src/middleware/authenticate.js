@@ -63,7 +63,6 @@ export function requireRole(requiredRole) {
         'catering manager',
         'catering-manager',
         'catering_manager',
-        'caterer',
         'manager',
       ].includes(role);
 

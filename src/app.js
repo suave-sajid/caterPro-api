@@ -6,6 +6,7 @@ import notFound from './middleware/notFound.js';
 import healthRoutes from './modules/health/health.routes.js';
 import categoryRoutes from './modules/categories/category.routes.js';
 import packageRoutes from './modules/packages/package.routes.js';
+import userRoutes from './modules/users/user.routes.js';
 
 const app = express();
 
@@ -18,6 +19,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/api/v1/health', healthRoutes);
 app.use('/api/v1/categories', categoryRoutes);
 app.use('/api/v1/packages', packageRoutes);
+app.use('/api/v1/users', userRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

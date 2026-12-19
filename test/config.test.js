@@ -26,6 +26,14 @@ test('config accepts a configured Better Auth origin', () => {
   assert.equal(config.betterAuthUrl, 'https://auth.caterpro.example');
 });
 
+test('config defaults CORS to the local frontend origin for credentialed requests', () => {
+  const config = parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+  });
+
+  assert.deepEqual(config.corsOrigins, ['http://localhost:3000']);
+});
+
 test('config rejects missing MongoDB URI and invalid CORS origins', () => {
   assert.throws(() => parseConfig({}), /MONGODB_URI/);
   assert.throws(() => parseConfig({
