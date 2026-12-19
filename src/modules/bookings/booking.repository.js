@@ -9,14 +9,14 @@ function buildPagination(totalCount, page, limit) {
   };
 }
 
-async function findPage(filter, { page, limit }) {
+async function findPage(bookingModel, filter, { page, limit }) {
   const [items, totalCount] = await Promise.all([
-    Booking.find(filter)
+    bookingModel.find(filter)
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
-    Booking.countDocuments(filter),
+    bookingModel.countDocuments(filter),
   ]);
 
   return {
@@ -46,60 +46,121 @@ export function buildAdminFilter({
   return filter;
 }
 
-export default {
-  create(data) {
-    return Booking.create(data);
-  },
+export function buildCustomerDashboardPipeline(customerId) {
+  return [
+    { $match: { customerId } },
+    {
+      $facet: {
+        summary: [
+          {
+            $group: {
+              _id: null,
+              totalBookings: { $sum: 1 },
+              pendingRequests: {
+                $sum: { $cond: [{ $eq: ['$bookingStatus', 'pending'] }, 1, 0] },
+              },
+              confirmedBookings: {
+                $sum: { $cond: [{ $eq: ['$bookingStatus', 'confirmed'] }, 1, 0] },
+              },
+              completedEvents: {
+                $sum: { $cond: [{ $eq: ['$bookingStatus', 'completed'] }, 1, 0] },
+              },
+              totalAmountPaid: {
+                $sum: {
+                  $cond: [
+                    { $eq: ['$paymentStatus', 'paid'] },
+                    '$totalPrice',
+                    0,
+                  ],
+                },
+              },
+            },
+          },
+          { $project: { _id: 0 } },
+        ],
+        recentBookings: [
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: 5 },
+        ],
+      },
+    },
+  ];
+}
 
-  findForCustomer(id, customerId) {
-    return Booking.findOne({ _id: id, customerId }).lean();
-  },
+export function createBookingRepository({ bookingModel = Booking } = {}) {
+  return {
+    create(data) {
+      return bookingModel.create(data);
+    },
 
-  findForManager(id, managerId) {
-    return Booking.findOne({ _id: id, managerId }).lean();
-  },
+    findForCustomer(id, customerId) {
+      return bookingModel.findOne({ _id: id, customerId }).lean();
+    },
 
-  listForCustomer(customerId, pagination) {
-    return findPage({ customerId }, pagination);
-  },
+    findForManager(id, managerId) {
+      return bookingModel.findOne({ _id: id, managerId }).lean();
+    },
 
-  listForManager(managerId, pagination) {
-    return findPage({ managerId }, pagination);
-  },
+    listForCustomer(customerId, pagination) {
+      return findPage(bookingModel, { customerId }, pagination);
+    },
 
-  listAll(pagination) {
-    return findPage({}, pagination);
-  },
+    async dashboardForCustomer(customerId) {
+      const [result = {}] = await bookingModel.aggregate(
+        buildCustomerDashboardPipeline(customerId),
+      );
+      return {
+        ...(result.summary?.[0] ?? {
+          totalBookings: 0,
+          pendingRequests: 0,
+          confirmedBookings: 0,
+          completedEvents: 0,
+          totalAmountPaid: 0,
+        }),
+        recentBookings: result.recentBookings ?? [],
+      };
+    },
 
-  listAdmin(filters, customerIds) {
-    return findPage(buildAdminFilter(filters, customerIds), filters);
-  },
+    listForManager(managerId, pagination) {
+      return findPage(bookingModel, { managerId }, pagination);
+    },
 
-  findForAdmin(id) {
-    return Booking.findById(id).lean();
-  },
+    listAll(pagination) {
+      return findPage(bookingModel, {}, pagination);
+    },
 
-  listTransactions({ page, limit, paymentStatus }) {
-    return findPage(paymentStatus ? { paymentStatus } : {}, { page, limit });
-  },
+    listAdmin(filters, customerIds) {
+      return findPage(bookingModel, buildAdminFilter(filters, customerIds), filters);
+    },
 
-  listAwaitingPayment({ page, limit }) {
-    return findPage({
-      bookingStatus: 'completed',
-      paymentStatus: 'due',
-    }, { page, limit });
-  },
+    findForAdmin(id) {
+      return bookingModel.findById(id).lean();
+    },
 
-  updateStatus(id, ownership, currentStatuses, changes) {
-    return Booking.findOneAndUpdate({
-      _id: id,
-      ...ownership,
-      bookingStatus: { $in: currentStatuses },
-    }, {
-      $set: changes,
-    }, {
-      new: true,
-      runValidators: true,
-    }).lean();
-  },
-};
+    listTransactions({ page, limit, paymentStatus }) {
+      return findPage(bookingModel, paymentStatus ? { paymentStatus } : {}, { page, limit });
+    },
+
+    listAwaitingPayment({ page, limit }) {
+      return findPage(bookingModel, {
+        bookingStatus: 'completed',
+        paymentStatus: 'due',
+      }, { page, limit });
+    },
+
+    updateStatus(id, ownership, currentStatuses, changes) {
+      return bookingModel.findOneAndUpdate({
+        _id: id,
+        ...ownership,
+        bookingStatus: { $in: currentStatuses },
+      }, {
+        $set: changes,
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+  };
+}
+
+export default createBookingRepository();

@@ -102,3 +102,34 @@ test('user role and manager status updates are guarded by the current role', asy
     banReason: 'Deactivated by administrator',
   });
 });
+
+test('customer profile updates are scoped to customer roles and project only profile fields', async () => {
+  const user = {
+    _id: 'customer-id',
+    id: 'customer-id',
+    role: 'Customer',
+    name: 'Taylor',
+    email: 'taylor@example.com',
+  };
+  const { collection, calls } = createCollection({ matchedUser: user });
+  const repository = createUserRepository({ getCollection: () => collection });
+
+  await repository.updateCustomerProfile('customer-id', { name: 'Taylor Example' });
+
+  const lookups = calls.filter(([name]) => name === 'findOne');
+  assert.deepEqual(lookups[1][2].projection, {
+    _id: 1,
+    id: 1,
+    name: 1,
+    email: 1,
+    image: 1,
+    phoneNumber: 1,
+    address: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  const update = calls.find(([name]) => name === 'updateOne');
+  assert.deepEqual(update[1].role, { $in: ['Customer', 'customer'], $eq: 'Customer' });
+  assert.equal(update[2].$set.name, 'Taylor Example');
+  assert.ok(update[2].$set.updatedAt instanceof Date);
+});

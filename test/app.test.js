@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import app from '../src/app.js';
 
-test('main app mounts health, category, package, booking, and admin routes with CORS', async () => {
+test('main app mounts all API modules with CORS', async () => {
   const server = app.listen(0);
   await once(server, 'listening');
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -37,6 +37,14 @@ test('main app mounts health, category, package, booking, and admin routes with 
     const adminPackages = await fetch(`${baseUrl}/api/v1/packages/admin`);
     assert.equal(adminPackages.status, 401);
     assert.equal((await adminPackages.json()).error.code, 'UNAUTHENTICATED');
+
+    const customerDashboard = await fetch(`${baseUrl}/api/v1/customers/dashboard`);
+    assert.equal(customerDashboard.status, 401);
+    assert.equal((await customerDashboard.json()).error.code, 'UNAUTHENTICATED');
+
+    const notifications = await fetch(`${baseUrl}/api/v1/notifications`);
+    assert.equal(notifications.status, 401);
+    assert.equal((await notifications.json()).error.code, 'UNAUTHENTICATED');
 
     const preflight = await fetch(`${baseUrl}/api/v1/packages`, {
       method: 'OPTIONS',

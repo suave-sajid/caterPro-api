@@ -13,6 +13,7 @@ function createHarness({
   activeCategory = true,
 } = {}) {
   const calls = [];
+  const notificationCalls = [];
   const booking = {
     _id: bookingId,
     customerId: 'customer-1',
@@ -95,11 +96,23 @@ function createHarness({
       return activeCategory ? { _id: categoryId, isActive: true } : null;
     },
   };
+  const notifications = {
+    async notifyBookingConfirmed(data) {
+      notificationCalls.push(['confirmed', data]);
+    },
+    async notifyBookingRejected(data) {
+      notificationCalls.push(['rejected', data]);
+    },
+    async notifyEventProgressUpdated(data) {
+      notificationCalls.push(['progress', data]);
+    },
+  };
 
   return {
-    service: createBookingService({ bookings, packages, categories }),
+    service: createBookingService({ bookings, packages, categories, notifications }),
     calls,
     booking,
+    notificationCalls,
   };
 }
 
@@ -187,7 +200,7 @@ test('customer reads and cancellations are scoped to their own eligible bookings
 });
 
 test('only pending bookings can be confirmed or rejected; completion makes payment due', async () => {
-  const { service, calls } = createHarness();
+  const { service, calls, notificationCalls } = createHarness();
   await service.confirm(bookingId, 'manager-1');
   assert.equal(calls.at(-1)[4].bookingStatus, 'confirmed');
 
@@ -200,6 +213,8 @@ test('only pending bookings can be confirmed or rejected; completion makes payme
   const pending = createHarness();
   await pending.service.reject(bookingId, 'manager-1');
   assert.equal(pending.calls.at(-1)[4].bookingStatus, 'rejected');
+  assert.deepEqual(notificationCalls.map(([type]) => type), ['confirmed', 'progress']);
+  assert.deepEqual(pending.notificationCalls.map(([type]) => type), ['rejected']);
 
   await assert.rejects(
     pending.service.confirm(bookingId, 'manager-1'),

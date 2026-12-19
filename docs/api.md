@@ -231,6 +231,31 @@ Dashboard and analytics results use MongoDB aggregation pipelines. Monthly booki
 
 Transaction records are read-only views over booking totals and payment statuses; there is no separate payment transaction model or gateway processing. Transaction lists support `page` and `limit` (maximum 100). `paymentStatus` may be `not_due`, `due`, or `paid`.
 
+## Customer dashboard and profile
+
+All routes in this section require a Customer JWT. Customer IDs are taken from the verified token and cannot be supplied in request bodies.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/customers/dashboard` | Returns booking totals, paid amount, and the five most recent bookings |
+| GET | `/customers/profile` | Gets the authenticated customer's profile |
+| PATCH | `/customers/profile` | Updates the customer's name, phone number, and/or address |
+| PATCH | `/customers/profile/image` | Updates or clears the customer's profile image |
+
+The dashboard uses a MongoDB aggregation scoped to the current customer. `totalAmountPaid` includes only bookings with `paymentStatus: "paid"`. Profile changes cannot update email, role, account status, or other protected Better Auth fields. Profile images accept HTTP(S) URLs or PNG/JPEG/WebP base64 data URLs; `null` clears the image. Phone number and address are customer profile fields stored alongside the Better Auth user record.
+
+## Customer notifications
+
+All routes in this section require a Customer JWT and operate only on that customer's notifications.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/notifications` | Lists notifications, newest first, with pagination |
+| PATCH | `/notifications/:id/read` | Marks one owned notification as read |
+| PATCH | `/notifications/read-all` | Marks all of the customer's unread notifications as read |
+
+Notification lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`). A notification contains its booking ID, type, message, read state, and timestamps. Notifications are generated for booking confirmation, rejection, and completion (used as the available event-progress update). The notification service also exposes a guarded internal payment-success hook, which only accepts a completed booking whose payment status is already `paid`. There is currently no payment processor or payment-success event source in this API, so this hook is available for future trusted payment-service integration and does not mark bookings paid.
+
 ## Common status codes
 
 - `200` successful read/update/archive

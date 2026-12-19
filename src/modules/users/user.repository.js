@@ -10,6 +10,18 @@ const userProjection = {
   createdAt: 1,
 };
 
+const customerProfileProjection = {
+  _id: 1,
+  id: 1,
+  name: 1,
+  email: 1,
+  image: 1,
+  phoneNumber: 1,
+  address: 1,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
 export const customerRoles = ['Customer', 'customer'];
 export const managerRoles = [
   'Catering Manager',
@@ -48,6 +60,15 @@ export function createUserRepository({
     return getCollection().findOne(getUserIdFilter(id), { projection: userProjection });
   }
 
+  function findCustomerProfileById(id) {
+    return getCollection().findOne({
+      ...getUserIdFilter(id),
+      role: { $in: customerRoles },
+    }, {
+      projection: customerProfileProjection,
+    });
+  }
+
   return {
     async list({ page, limit, search, role, status }) {
       const filter = {
@@ -84,6 +105,25 @@ export function createUserRepository({
     },
 
     findById,
+
+    findCustomerProfileById,
+
+    async updateCustomerProfile(id, changes) {
+      const user = await findById(id);
+      if (!user || !customerRoles.includes(user.role)) return null;
+
+      const result = await getCollection().updateOne({
+        _id: user._id,
+        role: { $in: customerRoles, $eq: user.role },
+      }, {
+        $set: {
+          ...changes,
+          updatedAt: new Date(),
+        },
+      });
+      if (result.matchedCount === 0) return null;
+      return findCustomerProfileById(id);
+    },
 
     findAuthUserById(id) {
       return getCollection().findOne(getUserIdFilter(id), {

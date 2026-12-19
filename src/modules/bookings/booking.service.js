@@ -1,6 +1,7 @@
 import AppError from '../../utils/AppError.js';
 import categoryRepository from '../categories/category.repository.js';
 import packageRepository from '../packages/package.repository.js';
+import notificationService from '../notifications/notification.service.js';
 import userRepository from '../users/user.repository.js';
 import bookingRepository from './booking.repository.js';
 
@@ -23,6 +24,7 @@ export function createBookingService({
   packages = packageRepository,
   categories = categoryRepository,
   users = userRepository,
+  notifications = notificationService,
 } = {}) {
   async function transitionForManager(id, managerId, currentStatus, changes) {
     const booking = await bookings.findForManager(id, managerId);
@@ -36,6 +38,13 @@ export function createBookingService({
       changes,
     );
     if (!updated) throw invalidTransition();
+    if (changes.bookingStatus === 'confirmed') {
+      await notifications.notifyBookingConfirmed(updated);
+    } else if (changes.bookingStatus === 'rejected') {
+      await notifications.notifyBookingRejected(updated);
+    } else if (changes.bookingStatus === 'completed') {
+      await notifications.notifyEventProgressUpdated(updated);
+    }
     return updated;
   }
 
