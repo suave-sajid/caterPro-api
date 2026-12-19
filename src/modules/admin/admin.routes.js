@@ -17,6 +17,7 @@ export function createAdminRouter({
   const adminOnly = [authenticate, authorize('admin')];
 
   router.get('/dashboard', ...adminOnly, controller.dashboardSummary);
+  router.get('/overview', ...adminOnly, controller.overview);
   router.get('/analytics', ...adminOnly, controller.analytics);
   router.get(
     '/transactions/awaiting-payment',

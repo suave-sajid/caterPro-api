@@ -9,6 +9,11 @@ export function createAdminController(service = adminService) {
       res.status(200).json(success('Dashboard summary retrieved.', summary));
     }),
 
+    overview: asyncHandler(async (_req, res) => {
+      const overview = await service.getOverview();
+      res.status(200).json(success('Admin overview retrieved.', overview));
+    }),
+
     analytics: asyncHandler(async (_req, res) => {
       const analytics = await service.getAnalytics();
       res.status(200).json(success('Platform analytics retrieved.', analytics));

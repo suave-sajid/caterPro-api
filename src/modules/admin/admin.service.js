@@ -11,6 +11,10 @@ export function createAdminService({
       return admin.dashboardSummary();
     },
 
+    getOverview() {
+      return admin.overview();
+    },
+
     getAnalytics() {
       return admin.analytics();
     },

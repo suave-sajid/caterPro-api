@@ -31,10 +31,11 @@ function authenticateAs(user) {
   };
 }
 
-test('admin dashboard, analytics, transactions, and awaiting-payment endpoints are available', async () => {
+test('admin overview, dashboard, analytics, transactions, and awaiting-payment endpoints are available', async () => {
   const calls = [];
   const service = Object.fromEntries([
     'getDashboardSummary',
+    'getOverview',
     'getAnalytics',
     'listTransactions',
     'getTransaction',
@@ -51,6 +52,8 @@ test('admin dashboard, analytics, transactions, and awaiting-payment endpoints a
   await requestWithAdminRouter(router, async (url) => {
     let response = await fetch(`${url}/dashboard`);
     assert.equal(response.status, 200);
+    response = await fetch(`${url}/overview`);
+    assert.equal(response.status, 200);
     response = await fetch(`${url}/analytics`);
     assert.equal(response.status, 200);
     response = await fetch(`${url}/transactions?page=2&limit=5&paymentStatus=paid`);
@@ -64,14 +67,15 @@ test('admin dashboard, analytics, transactions, and awaiting-payment endpoints a
 
   assert.deepEqual(calls.map(([method]) => method), [
     'getDashboardSummary',
+    'getOverview',
     'getAnalytics',
     'listTransactions',
     'listAwaitingPayment',
     'getTransaction',
   ]);
-  assert.deepEqual(calls[2][1], { page: 2, limit: 5, paymentStatus: 'paid' });
-  assert.deepEqual(calls[3][1], { page: 3, limit: 7 });
-  assert.equal(calls[4][1], transactionId);
+  assert.deepEqual(calls[3][1], { page: 2, limit: 5, paymentStatus: 'paid' });
+  assert.deepEqual(calls[4][1], { page: 3, limit: 7 });
+  assert.equal(calls[5][1], transactionId);
 });
 
 test('admin endpoints reject non-admin and unauthenticated callers', async () => {
@@ -80,10 +84,14 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
   }), async (url) => {
     const response = await fetch(`${url}/dashboard`);
     assert.equal(response.status, 403);
+    const overviewResponse = await fetch(`${url}/overview`);
+    assert.equal(overviewResponse.status, 403);
   });
 
   await requestWithAdminRouter(createAdminRouter(), async (url) => {
     const response = await fetch(`${url}/dashboard`);
     assert.equal(response.status, 401);
+    const overviewResponse = await fetch(`${url}/overview`);
+    assert.equal(overviewResponse.status, 401);
   });
 });
