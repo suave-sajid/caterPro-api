@@ -143,6 +143,25 @@ export function createUserRepository({
       return customers.map((customer) => String(customer.id ?? customer._id));
     },
 
+    async findBookingParticipantIdsBySearch(search) {
+      const pattern = new RegExp(escapeRegex(search), 'i');
+      const participants = await getCollection().find({
+        role: { $in: [...customerRoles, ...managerRoles] },
+        $or: [{ name: pattern }, { email: pattern }],
+      }, {
+        projection: { _id: 1, id: 1, role: 1 },
+      }).toArray();
+
+      return participants.reduce((result, participant) => {
+        const id = String(participant.id ?? participant._id);
+        const target = customerRoles.includes(participant.role)
+          ? result.customerIds
+          : result.managerIds;
+        target.push(id);
+        return result;
+      }, { customerIds: [], managerIds: [] });
+    },
+
     async updateRole(id, role, allowedCurrentRoles) {
       const user = await findById(id);
       if (!user) return null;

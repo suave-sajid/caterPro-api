@@ -76,6 +76,34 @@ test('user repository searches, filters roles and status, and paginates safely',
   assert.equal(result.items[0].id, 'manager-1');
 });
 
+test('booking search resolves participant IDs by name or email without exposing extra fields', async () => {
+  const participants = [
+    { id: 'customer-1', role: 'Customer', name: 'Taylor' },
+    { _id: 'manager-1', role: 'Catering Manager', email: 'taylor@example.com' },
+  ];
+  const { collection, calls } = createCollection({ listedUsers: participants });
+  const repository = createUserRepository({ getCollection: () => collection });
+
+  assert.deepEqual(
+    await repository.findBookingParticipantIdsBySearch('Taylor'),
+    { customerIds: ['customer-1'], managerIds: ['manager-1'] },
+  );
+  const [name, filter, options] = calls[0];
+  assert.equal(name, 'find');
+  assert.equal(filter.$or[0].name.source, 'Taylor');
+  assert.deepEqual(filter.role.$in, [
+    'Customer',
+    'customer',
+    'Catering Manager',
+    'catering manager',
+    'catering-manager',
+    'catering_manager',
+    'Manager',
+    'manager',
+  ]);
+  assert.deepEqual(options.projection, { _id: 1, id: 1, role: 1 });
+});
+
 test('user ID lookup supports Better Auth IDs and omits sensitive fields', async () => {
   const user = { _id: 'user-id', id: 'user-id', role: 'Admin', banned: false };
   const { collection, calls } = createCollection({ matchedUser: user });

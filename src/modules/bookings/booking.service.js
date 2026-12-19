@@ -125,6 +125,18 @@ export function createBookingService({
     },
 
     async listAdmin(query) {
+      if (query.search) {
+        const [participants, packageIds] = await Promise.all([
+          users.findBookingParticipantIdsBySearch(query.search),
+          packages.findIdsBySearch(query.search),
+        ]);
+        return bookings.listAdmin(query, {
+          ...participants,
+          packageIds,
+          bookingId: query.search,
+        });
+      }
+
       const customerIds = query.customerName
         ? await users.findCustomerIdsByName(query.customerName)
         : undefined;
@@ -132,7 +144,7 @@ export function createBookingService({
     },
 
     async getAdminById(id) {
-      const booking = await bookings.findForAdmin(id);
+      const booking = await bookings.findAdminDetails(id);
       if (!booking) throw notFound();
       return booking;
     },

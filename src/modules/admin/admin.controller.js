@@ -29,6 +29,11 @@ export function createAdminController(service = adminService) {
       res.status(200).json(success('Transactions retrieved.', transactions));
     }),
 
+    transactionSummary: asyncHandler(async (_req, res) => {
+      const summary = await service.getTransactionSummary();
+      res.status(200).json(success('Transaction summary retrieved.', summary));
+    }),
+
     getTransaction: asyncHandler(async (req, res) => {
       const transaction = await service.getTransaction(req.params.id);
       res.status(200).json(success('Transaction retrieved.', transaction));

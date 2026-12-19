@@ -8,8 +8,54 @@ import {
   buildOverviewBookingPipeline,
   buildPopularPackagesPipeline,
   buildRoleCountsPipeline,
+  buildTransactionSummaryPipeline,
   createAdminRepository,
 } from '../src/modules/admin/admin.repository.js';
+
+test('transaction summary counts only completed paid bookings as successful revenue', async () => {
+  const expectedPipeline = buildTransactionSummaryPipeline();
+  const repository = createAdminRepository({
+    bookings: {
+      async aggregate(pipeline) {
+        assert.deepEqual(pipeline, expectedPipeline);
+        return [{
+          successfulPayments: [{ count: 3 }],
+          verifiedRevenue: [{ total: 1275 }],
+          pendingPayments: [{ count: 2 }],
+        }];
+      },
+    },
+  });
+
+  assert.deepEqual(await repository.transactionSummary(), {
+    totalSuccessfulPayments: 3,
+    totalRevenue: 1275,
+    pendingPayments: 2,
+    failedPayments: null,
+  });
+  assert.deepEqual(expectedPipeline[0].$facet.successfulPayments[0], {
+    $match: { bookingStatus: 'completed', paymentStatus: 'paid' },
+  });
+  assert.deepEqual(expectedPipeline[0].$facet.verifiedRevenue[1], {
+    $group: { _id: null, total: { $sum: '$totalPrice' } },
+  });
+  assert.deepEqual(expectedPipeline[0].$facet.pendingPayments[0], {
+    $match: { bookingStatus: 'completed', paymentStatus: 'due' },
+  });
+});
+
+test('transaction summary returns zeros and leaves unsupported failed-payment tracking unavailable', async () => {
+  const repository = createAdminRepository({
+    bookings: { async aggregate() { return [{}]; } },
+  });
+
+  assert.deepEqual(await repository.transactionSummary(), {
+    totalSuccessfulPayments: 0,
+    totalRevenue: 0,
+    pendingPayments: 0,
+    failedPayments: null,
+  });
+});
 
 test('dashboard aggregates counts, completed events, verified revenue, and due payments', async () => {
   const bookingPipeline = buildDashboardBookingPipeline();

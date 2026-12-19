@@ -39,6 +39,7 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     'getAnalytics',
     'listCategories',
     'listTransactions',
+    'getTransactionSummary',
     'getTransaction',
     'listAwaitingPayment',
     'listCustomers',
@@ -65,8 +66,13 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     assert.equal(response.status, 200);
     response = await fetch(`${url}/customers/customer-1?page=3&limit=7`);
     assert.equal(response.status, 200);
-    response = await fetch(`${url}/transactions?page=2&limit=5&paymentStatus=paid`);
+    response = await fetch(`${url}/transactions?page=2&limit=5&paymentStatus=paid&search=Taylor`);
     assert.equal(response.status, 200);
+    response = await fetch(`${url}/transactions/summary`);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.method, 'getTransactionSummary');
+    response = await fetch(`${url}/transactions?paymentStatus=failed`);
+    assert.equal(response.status, 400);
     response = await fetch(`${url}/transactions/awaiting-payment?page=3&limit=7`);
     assert.equal(response.status, 200);
     response = await fetch(`${url}/transactions/${transactionId}`);
@@ -82,6 +88,7 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     'listCustomers',
     'getCustomerDetails',
     'listTransactions',
+    'getTransactionSummary',
     'listAwaitingPayment',
     'getTransaction',
   ]);
@@ -93,9 +100,15 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     status: 'active',
   });
   assert.deepEqual(calls[5].slice(1), ['customer-1', { page: 3, limit: 7 }]);
-  assert.deepEqual(calls[6][1], { page: 2, limit: 5, paymentStatus: 'paid' });
-  assert.deepEqual(calls[7][1], { page: 3, limit: 7 });
-  assert.equal(calls[8][1], transactionId);
+  assert.deepEqual(calls[6][1], {
+    page: 2,
+    limit: 5,
+    paymentStatus: 'paid',
+    search: 'Taylor',
+  });
+  assert.deepEqual(calls[7], ['getTransactionSummary']);
+  assert.deepEqual(calls[8][1], { page: 3, limit: 7 });
+  assert.equal(calls[9][1], transactionId);
 });
 
 test('admin endpoints reject non-admin and unauthenticated callers', async () => {
@@ -110,6 +123,10 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
     assert.equal(customersResponse.status, 403);
     const categoriesResponse = await fetch(`${url}/categories`);
     assert.equal(categoriesResponse.status, 403);
+    const transactionsResponse = await fetch(`${url}/transactions`);
+    assert.equal(transactionsResponse.status, 403);
+    const transactionSummaryResponse = await fetch(`${url}/transactions/summary`);
+    assert.equal(transactionSummaryResponse.status, 403);
   });
 
   await requestWithAdminRouter(createAdminRouter(), async (url) => {
@@ -121,5 +138,9 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
     assert.equal(customersResponse.status, 401);
     const categoriesResponse = await fetch(`${url}/categories`);
     assert.equal(categoriesResponse.status, 401);
+    const transactionsResponse = await fetch(`${url}/transactions`);
+    assert.equal(transactionsResponse.status, 401);
+    const transactionSummaryResponse = await fetch(`${url}/transactions/summary`);
+    assert.equal(transactionSummaryResponse.status, 401);
   });
 });

@@ -48,6 +48,7 @@ export const adminBookingQuerySchema = z.object({
     .optional(),
   bookingStatus: z.enum(['pending', 'confirmed', 'rejected', 'completed', 'cancelled']).optional(),
   paymentStatus: z.enum(['not_due', 'due', 'paid']).optional(),
+  search: z.string().trim().min(1).max(100).optional(),
   customerName: z.string().trim().min(1).max(100).optional(),
 }).strict().refine(
   ({ eventDateFrom, eventDateTo }) => !eventDateFrom

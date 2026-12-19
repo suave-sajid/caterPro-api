@@ -203,6 +203,10 @@ export default {
     return CateringPackage.findById(id).lean();
   },
 
+  findIdsBySearch(search) {
+    return CateringPackage.distinct('_id', buildPackageFilter({ search }));
+  },
+
   listPublished(filters) {
     const filter = buildPackageFilter({
       ...filters,

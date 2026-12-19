@@ -1,6 +1,7 @@
 import AppError from '../../utils/AppError.js';
 import bookingRepository from '../bookings/booking.repository.js';
 import categoryService from '../categories/category.service.js';
+import packageRepository from '../packages/package.repository.js';
 import userRepository, { customerRoles } from '../users/user.repository.js';
 import adminRepository from './admin.repository.js';
 
@@ -20,6 +21,7 @@ export function createAdminService({
   admin = adminRepository,
   bookings = bookingRepository,
   users = userRepository,
+  packages = packageRepository,
   categories = categoryService,
 } = {}) {
   return {
@@ -39,14 +41,30 @@ export function createAdminService({
       return categories.listAll();
     },
 
-    listTransactions(query) {
-      return bookings.listTransactions(query);
+    getTransactionSummary() {
+      return admin.transactionSummary();
+    },
+
+    async listTransactions(query) {
+      if (!query.search) return bookings.listTransactions(query);
+
+      const [participants, packageIds] = await Promise.all([
+        users.findBookingParticipantIdsBySearch(query.search),
+        packages.findIdsBySearch(query.search),
+      ]);
+      return bookings.listTransactions(query, {
+        customerIds: participants.customerIds,
+        packageIds,
+        bookingId: query.search,
+      });
     },
 
     async getTransaction(id) {
-      const booking = await bookings.findForAdmin(id);
-      if (!booking) throw new AppError('Transaction not found.', 404, 'TRANSACTION_NOT_FOUND');
-      return booking;
+      const transaction = await bookings.findTransactionDetails(id);
+      if (!transaction) {
+        throw new AppError('Transaction not found.', 404, 'TRANSACTION_NOT_FOUND');
+      }
+      return transaction;
     },
 
     listAwaitingPayment(query) {

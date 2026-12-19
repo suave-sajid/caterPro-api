@@ -23,6 +23,29 @@ export function buildDashboardBookingPipeline() {
   }];
 }
 
+export function buildTransactionSummaryPipeline() {
+  const verifiedPaymentMatch = {
+    bookingStatus: 'completed',
+    paymentStatus: 'paid',
+  };
+  return [{
+    $facet: {
+      successfulPayments: [
+        { $match: verifiedPaymentMatch },
+        { $count: 'count' },
+      ],
+      verifiedRevenue: [
+        { $match: verifiedPaymentMatch },
+        { $group: { _id: null, total: { $sum: '$totalPrice' } } },
+      ],
+      pendingPayments: [
+        { $match: { bookingStatus: 'completed', paymentStatus: 'due' } },
+        { $count: 'count' },
+      ],
+    },
+  }];
+}
+
 export function buildRoleCountsPipeline() {
   return [
     { $match: { role: { $in: [...customerRoles, ...managerRoles] } } },
@@ -356,6 +379,16 @@ export function createAdminRepository({
         totalVerifiedRevenue: bookingCounts.verifiedRevenue?.[0]?.total ?? 0,
         completedBookingsAwaitingPayment:
           bookingCounts.completedBookingsAwaitingPayment?.[0]?.count ?? 0,
+      };
+    },
+
+    async transactionSummary() {
+      const [result = {}] = await bookings.aggregate(buildTransactionSummaryPipeline());
+      return {
+        totalSuccessfulPayments: result.successfulPayments?.[0]?.count ?? 0,
+        totalRevenue: result.verifiedRevenue?.[0]?.total ?? 0,
+        pendingPayments: result.pendingPayments?.[0]?.count ?? 0,
+        failedPayments: null,
       };
     },
 

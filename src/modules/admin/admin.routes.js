@@ -42,6 +42,7 @@ export function createAdminRouter({
     validateRequest(awaitingPaymentQuerySchema, 'query'),
     controller.listAwaitingPayment,
   );
+  router.get('/transactions/summary', ...adminOnly, controller.transactionSummary);
   router.get(
     '/transactions',
     ...adminOnly,

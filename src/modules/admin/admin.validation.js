@@ -10,6 +10,7 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Must be a valid ID.');
 export const transactionListQuerySchema = z.object({
   ...paginationFields,
   paymentStatus: z.enum(['not_due', 'due', 'paid']).optional(),
+  search: z.string().trim().min(1).max(100).optional(),
 }).strict();
 
 export const awaitingPaymentQuerySchema = z.object(paginationFields).strict();

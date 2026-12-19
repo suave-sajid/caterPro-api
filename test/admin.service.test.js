@@ -9,30 +9,69 @@ test('admin transaction reads reuse booking records and report missing transacti
       async dashboardSummary() {
         return {};
       },
+      async transactionSummary() {
+        return {
+          totalSuccessfulPayments: 1,
+          totalRevenue: 850,
+          pendingPayments: 2,
+          failedPayments: null,
+        };
+      },
       async analytics() {
         return {};
       },
     },
     bookings: {
-      async listTransactions(query) {
-        calls.push(['listTransactions', query]);
+      async listTransactions(query, searchMatches) {
+        calls.push(['listTransactions', query, searchMatches]);
         return { items: [] };
       },
-      async findForAdmin(id) {
-        calls.push(['findForAdmin', id]);
-        return id === 'booking-1' ? { _id: id, paymentStatus: 'paid' } : null;
+      async findTransactionDetails(id) {
+        calls.push(['findTransactionDetails', id]);
+        return id === 'booking-1' ? { bookingId: id, paymentStatus: 'paid' } : null;
       },
       async listAwaitingPayment(query) {
         calls.push(['listAwaitingPayment', query]);
         return { items: [] };
       },
     },
+    users: {
+      async findBookingParticipantIdsBySearch(search) {
+        calls.push(['findBookingParticipantIdsBySearch', search]);
+        return { customerIds: ['customer-1'], managerIds: [] };
+      },
+    },
+    packages: {
+      async findIdsBySearch(search) {
+        calls.push(['findPackageIdsBySearch', search]);
+        return ['package-1'];
+      },
+    },
   });
-  const transactionQuery = { page: 2, limit: 5, paymentStatus: 'paid' };
+  const transactionQuery = {
+    page: 2,
+    limit: 5,
+    paymentStatus: 'paid',
+    search: 'Taylor',
+  };
   await service.listTransactions(transactionQuery);
-  assert.deepEqual(calls[0], ['listTransactions', transactionQuery]);
+  assert.deepEqual(calls, [
+    ['findBookingParticipantIdsBySearch', 'Taylor'],
+    ['findPackageIdsBySearch', 'Taylor'],
+    ['listTransactions', transactionQuery, {
+      customerIds: ['customer-1'],
+      packageIds: ['package-1'],
+      bookingId: 'Taylor',
+    }],
+  ]);
+  assert.deepEqual(await service.getTransactionSummary(), {
+    totalSuccessfulPayments: 1,
+    totalRevenue: 850,
+    pendingPayments: 2,
+    failedPayments: null,
+  });
   assert.deepEqual(await service.getTransaction('booking-1'), {
-    _id: 'booking-1',
+    bookingId: 'booking-1',
     paymentStatus: 'paid',
   });
   await service.listAwaitingPayment({ page: 1, limit: 10 });
@@ -41,6 +80,7 @@ test('admin transaction reads reuse booking records and report missing transacti
     service.getTransaction('missing'),
     (error) => error.statusCode === 404 && error.code === 'TRANSACTION_NOT_FOUND',
   );
+  assert.deepEqual(calls.at(-1), ['findTransactionDetails', 'missing']);
 });
 
 test('admin customer listing returns safe customer data and total booking counts', async () => {

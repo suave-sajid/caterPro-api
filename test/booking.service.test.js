@@ -64,6 +64,10 @@ function createHarness({
       calls.push(['findForAdmin', id]);
       return id === bookingId ? { ...booking } : null;
     },
+    async findAdminDetails(id) {
+      calls.push(['findAdminDetails', id]);
+      return id === bookingId ? { ...booking, customer: { id: 'customer-1' } } : null;
+    },
     async updateStatus(id, ownership, statuses, changes) {
       calls.push(['updateStatus', id, ownership, statuses, changes]);
       if (
@@ -283,5 +287,60 @@ test('admin booking search resolves customer names and preserves all filters', a
   assert.deepEqual(calls.filter(([name]) => name === 'listAdmin')[0].slice(1), [
     query,
     ['customer-1', 'customer-2'],
+  ]);
+});
+
+test('admin booking details use the enriched repository record and return not found safely', async () => {
+  const { service, calls } = createHarness();
+
+  assert.equal((await service.getAdminById(bookingId)).customer.id, 'customer-1');
+  assert.deepEqual(calls.find(([name]) => name === 'findAdminDetails'), [
+    'findAdminDetails',
+    bookingId,
+  ]);
+  await assert.rejects(
+    service.getAdminById('64b64c0f9f1f1f1f1f1f9999'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
+  );
+});
+
+test('admin booking search resolves customer, manager, package, and booking ID matches', async () => {
+  const calls = [];
+  const query = { page: 1, limit: 20, search: 'Taylor' };
+  const participants = {
+    customerIds: ['customer-1'],
+    managerIds: ['manager-1'],
+  };
+  const packageIds = [packageId];
+  const service = createBookingService({
+    bookings: {
+      async listAdmin(filters, matches) {
+        calls.push(['listAdmin', filters, matches]);
+        return { items: [], pagination: { currentPage: filters.page } };
+      },
+    },
+    users: {
+      async findBookingParticipantIdsBySearch(search) {
+        calls.push(['participants', search]);
+        return participants;
+      },
+    },
+    packages: {
+      async findIdsBySearch(search) {
+        calls.push(['packages', search]);
+        return packageIds;
+      },
+    },
+  });
+
+  await service.listAdmin(query);
+  assert.deepEqual(calls, [
+    ['participants', 'Taylor'],
+    ['packages', 'Taylor'],
+    ['listAdmin', query, {
+      ...participants,
+      packageIds,
+      bookingId: 'Taylor',
+    }],
   ]);
 });

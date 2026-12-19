@@ -11,6 +11,7 @@ import {
   publicPackageQuerySchema,
   updatePackageSchema,
 } from '../src/modules/packages/package.validation.js';
+import { transactionListQuerySchema } from '../src/modules/admin/admin.validation.js';
 
 const packageBody = {
   name: 'Garden Buffet',
@@ -102,4 +103,18 @@ test('package list validation coerces pagination and checks price bounds', () =>
     maxPrice: '20',
   }).success, false);
   assert.equal(publicPackageQuerySchema.safeParse({ limit: '101' }).success, false);
+});
+
+test('admin transaction filters accept only persisted payment statuses and bounded search', () => {
+  const result = transactionListQuerySchema.safeParse({
+    page: '2',
+    limit: '10',
+    paymentStatus: 'paid',
+    search: 'Taylor',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.page, 2);
+  assert.equal(result.data.paymentStatus, 'paid');
+  assert.equal(transactionListQuerySchema.safeParse({ paymentStatus: 'failed' }).success, false);
+  assert.equal(transactionListQuerySchema.safeParse({ search: ' ' }).success, false);
 });

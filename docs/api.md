@@ -225,11 +225,12 @@ Dashboard and analytics results use MongoDB aggregation pipelines. Monthly booki
 
 | Method | Path | Behavior |
 |---|---|---|
-| GET | `/admin/transactions` | Lists booking payment records; optional `paymentStatus` filter |
+| GET | `/admin/transactions` | Lists booking payment records; supports pagination, `search` (booking ID, customer name/email, package name), and `paymentStatus` (`not_due`, `due`, or `paid`) |
+| GET | `/admin/transactions/summary` | Returns successful payment count, verified revenue, pending payment count, and `failedPayments: null` |
 | GET | `/admin/transactions/:id` | Gets payment details for a booking |
 | GET | `/admin/transactions/awaiting-payment` | Lists completed bookings with payment due |
 
-Transaction records are read-only views over booking totals and payment statuses; there is no separate payment transaction model or gateway processing. Transaction lists support `page` and `limit` (maximum 100). `paymentStatus` may be `not_due`, `due`, or `paid`.
+Transaction records are read-only views over the existing booking totals and payment statuses; there is no separate payment transaction model or gateway processing. The list/detail response therefore has a null `transactionId`, `paymentMethod`, and `paymentDate`; `bookingId` identifies the source record. `bookingAmount` is the booking's stored total, not a gateway-confirmed transaction amount. Successful payments and verified revenue include only completed bookings marked `paymentStatus: "paid"`; pending payments count completed bookings marked `due`. Failed payment attempts are not tracked by the current model, so the summary returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted values `not_due`, `due`, and `paid`.
 
 ## Customer dashboard and profile
 
