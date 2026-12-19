@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createBookingService } from '../src/modules/bookings/booking.service.js';
+
+const bookingId = '64b64c0f9f1f1f1f1f1f2222';
+const packageId = '64b64c0f9f1f1f1f1f1f1111';
+const categoryId = '64b64c0f9f1f1f1f1f1f3333';
+
+function createHarness({
+  bookingStatus = 'pending',
+  eventDate = new Date(Date.now() + 86400000),
+  packageStatus = 'published',
+  activeCategory = true,
+} = {}) {
+  const calls = [];
+  const booking = {
+    _id: bookingId,
+    customerId: 'customer-1',
+    managerId: 'manager-1',
+    packageId,
+    eventDate,
+    eventLocation: 'Community Hall',
+    guestCount: 20,
+    totalPrice: 850,
+    specialRequests: '',
+    bookingStatus,
+    paymentStatus: bookingStatus === 'completed' ? 'due' : 'not_due',
+  };
+  const bookings = {
+    async create(data) {
+      calls.push(['create', data]);
+      return { _id: bookingId, ...data };
+    },
+    async findForCustomer(id, customerId) {
+      calls.push(['findForCustomer', id, customerId]);
+      return id === bookingId && customerId === booking.customerId
+        ? { ...booking }
+        : null;
+    },
+    async findForManager(id, managerId) {
+      calls.push(['findForManager', id, managerId]);
+      return id === bookingId && managerId === booking.managerId
+        ? { ...booking }
+        : null;
+    },
+    async listForCustomer(customerId, query) {
+      calls.push(['listForCustomer', customerId, query]);
+      return { items: [], pagination: { currentPage: query.page } };
+    },
+    async listForManager(managerId, query) {
+      calls.push(['listForManager', managerId, query]);
+      return { items: [], pagination: { currentPage: query.page } };
+    },
+    async listAll(query) {
+      calls.push(['listAll', query]);
+      return { items: [], pagination: { currentPage: query.page } };
+    },
+    async updateStatus(id, ownership, statuses, changes) {
+      calls.push(['updateStatus', id, ownership, statuses, changes]);
+      if (
+        id !== bookingId
+        || (ownership.customerId && ownership.customerId !== booking.customerId)
+        || (ownership.managerId && ownership.managerId !== booking.managerId)
+        || !statuses.includes(booking.bookingStatus)
+      ) return null;
+
+      Object.assign(booking, changes);
+      return { ...booking };
+    },
+  };
+  const packages = {
+    async findById(id) {
+      calls.push(['findPackage', id]);
+      return id === packageId ? {
+        _id: packageId,
+        categoryId,
+        managerId: 'manager-1',
+        status: packageStatus,
+        pricePerPerson: 42.5,
+        minimumGuestCount: 15,
+      } : null;
+    },
+  };
+  const categories = {
+    async findActiveById(id) {
+      calls.push(['findCategory', id]);
+      return activeCategory ? { _id: categoryId, isActive: true } : null;
+    },
+  };
+
+  return {
+    service: createBookingService({ bookings, packages, categories }),
+    calls,
+    booking,
+  };
+}
+
+const bookingInput = {
+  packageId,
+  eventDate: new Date(Date.now() + 86400000),
+  eventLocation: 'Community Hall',
+  guestCount: 20,
+  specialRequests: 'Vegetarian options, please.',
+};
+
+test('booking creation derives ownership, manager, and total price from trusted records', async () => {
+  const { service, calls } = createHarness();
+  const result = await service.create({
+    ...bookingInput,
+    customerId: 'spoofed-customer',
+    managerId: 'spoofed-manager',
+    totalPrice: 1,
+    bookingStatus: 'completed',
+    paymentStatus: 'paid',
+  }, 'customer-1');
+
+  assert.equal(result.customerId, 'customer-1');
+  assert.equal(result.managerId, 'manager-1');
+  assert.equal(result.totalPrice, 850);
+  assert.equal(result.bookingStatus, 'pending');
+  assert.equal(result.paymentStatus, 'not_due');
+  assert.deepEqual(calls.find(([name]) => name === 'create')[1], {
+    customerId: 'customer-1',
+    managerId: 'manager-1',
+    packageId,
+    eventDate: bookingInput.eventDate,
+    eventLocation: bookingInput.eventLocation,
+    guestCount: 20,
+    totalPrice: 850,
+    specialRequests: bookingInput.specialRequests,
+    bookingStatus: 'pending',
+    paymentStatus: 'not_due',
+  });
+});
+
+test('booking creation rejects unavailable packages, too few guests, and past event dates', async () => {
+  const unavailable = createHarness({ packageStatus: 'archived' });
+  await assert.rejects(
+    unavailable.service.create(bookingInput, 'customer-1'),
+    (error) => error.statusCode === 409 && error.code === 'PACKAGE_UNAVAILABLE',
+  );
+
+  const inactiveCategory = createHarness({ activeCategory: false });
+  await assert.rejects(
+    inactiveCategory.service.create(bookingInput, 'customer-1'),
+    (error) => error.code === 'PACKAGE_UNAVAILABLE',
+  );
+
+  const tooFewGuests = createHarness();
+  await assert.rejects(
+    tooFewGuests.service.create({ ...bookingInput, guestCount: 14 }, 'customer-1'),
+    (error) => error.statusCode === 400 && error.code === 'MINIMUM_GUEST_COUNT_NOT_MET',
+  );
+
+  const pastDate = createHarness();
+  await assert.rejects(
+    pastDate.service.create({ ...bookingInput, eventDate: new Date(Date.now() - 1000) }, 'customer-1'),
+    (error) => error.statusCode === 400 && error.code === 'INVALID_EVENT_DATE',
+  );
+});
+
+test('customer reads and cancellations are scoped to their own eligible bookings', async () => {
+  const { service, calls } = createHarness();
+  await service.listMine({ page: 2, limit: 5 }, 'customer-1');
+  await service.getMineById(bookingId, 'customer-1');
+  await service.cancel(bookingId, 'customer-1');
+
+  assert.deepEqual(
+    calls.find(([name]) => name === 'listForCustomer').slice(1),
+    ['customer-1', { page: 2, limit: 5 }],
+  );
+  assert.equal(calls.find(([name]) => name === 'updateStatus')[2].customerId, 'customer-1');
+  assert.equal(calls.find(([name]) => name === 'updateStatus')[4].bookingStatus, 'cancelled');
+
+  await assert.rejects(
+    service.getMineById(bookingId, 'customer-2'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
+  );
+});
+
+test('only pending bookings can be confirmed or rejected; completion makes payment due', async () => {
+  const { service, calls } = createHarness();
+  await service.confirm(bookingId, 'manager-1');
+  assert.equal(calls.at(-1)[4].bookingStatus, 'confirmed');
+
+  await service.complete(bookingId, 'manager-1');
+  assert.deepEqual(calls.at(-1)[4], {
+    bookingStatus: 'completed',
+    paymentStatus: 'due',
+  });
+
+  const pending = createHarness();
+  await pending.service.reject(bookingId, 'manager-1');
+  assert.equal(pending.calls.at(-1)[4].bookingStatus, 'rejected');
+
+  await assert.rejects(
+    pending.service.confirm(bookingId, 'manager-1'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+  await assert.rejects(
+    service.complete(bookingId, 'manager-1'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+});
+
+test('a manager cannot transition a booking assigned to another manager', async () => {
+  const { service, calls } = createHarness();
+
+  await assert.rejects(
+    service.confirm(bookingId, 'manager-2'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
+  );
+  assert.equal(calls.some(([name]) => name === 'updateStatus'), false);
+});
+
+test('managers and admins receive listings scoped to their authorization', async () => {
+  const { service, calls } = createHarness();
+  await service.listReceived({ page: 1, limit: 20 }, 'manager-1');
+  await service.listAll({ page: 2, limit: 10 });
+
+  assert.deepEqual(calls.find(([name]) => name === 'listForManager').slice(1), [
+    'manager-1',
+    { page: 1, limit: 20 },
+  ]);
+  assert.deepEqual(calls.find(([name]) => name === 'listAll')[1], { page: 2, limit: 10 });
+});

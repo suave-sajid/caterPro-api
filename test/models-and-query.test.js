@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Category from '../src/modules/categories/category.model.js';
+import Booking from '../src/modules/bookings/booking.model.js';
 import CateringPackage from '../src/modules/packages/package.model.js';
 import {
   buildPagination,
@@ -20,6 +21,25 @@ test('category and package models declare query and uniqueness indexes', () => {
     keys.status === 1 && keys.categoryId === 1 && keys.pricePerPerson === 1
   )));
   assert.ok(packageIndexes.some(([keys]) => keys.normalizedName === 1));
+});
+
+test('booking model requires ownership, event details, prices, and status timestamps', () => {
+  const schema = Booking.schema;
+
+  assert.equal(schema.path('customerId').isRequired, true);
+  assert.equal(schema.path('managerId').isRequired, true);
+  assert.equal(schema.path('packageId').options.ref, 'CateringPackage');
+  assert.equal(schema.path('eventDate').instance, 'Date');
+  assert.equal(schema.path('guestCount').options.validate(15), true);
+  assert.deepEqual(schema.path('bookingStatus').enumValues, [
+    'pending',
+    'confirmed',
+    'rejected',
+    'completed',
+    'cancelled',
+  ]);
+  assert.deepEqual(schema.path('paymentStatus').enumValues, ['not_due', 'due', 'paid']);
+  assert.equal(schema.options.timestamps, true);
 });
 
 test('public package query combines active category, price, and escaped prefix search', () => {

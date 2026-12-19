@@ -1,5 +1,8 @@
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import config from '../config/env.js';
 import AppError from '../utils/AppError.js';
+
+const betterAuthJwtAlgorithms = ['EdDSA', 'ES256', 'ES512', 'PS256', 'RS256'];
 
 export function createAuthenticate({
   authUrl = config.betterAuthUrl,
@@ -46,6 +49,48 @@ export function createAuthenticate({
           'AUTHENTICATION_UNAVAILABLE',
         ),
       );
+    }
+  };
+}
+
+export function createJwtAuthenticate({
+  authUrl = config.betterAuthUrl,
+  jwks = createRemoteJWKSet(new URL('/api/auth/jwks', authUrl), {
+    timeoutDuration: 5000,
+  }),
+} = {}) {
+  return async function authenticateJwt(req, _res, next) {
+    const authorization = req.get('authorization') || '';
+    const match = authorization.match(/^Bearer\s+(\S+)$/i);
+    if (!match) {
+      return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
+    }
+
+    try {
+      const { payload } = await jwtVerify(match[1], jwks, {
+        issuer: authUrl,
+        audience: authUrl,
+        algorithms: betterAuthJwtAlgorithms,
+      });
+
+      if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
+        return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
+      }
+
+      req.authUser = {
+        id: payload.sub,
+        role: typeof payload.role === 'string' ? payload.role : undefined,
+      };
+      return next();
+    } catch (error) {
+      if (error instanceof TypeError || error?.code === 'ERR_JWKS_TIMEOUT') {
+        return next(new AppError(
+          'Authentication service is unavailable.',
+          503,
+          'AUTHENTICATION_UNAVAILABLE',
+        ));
+      }
+      return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
     }
   };
 }
