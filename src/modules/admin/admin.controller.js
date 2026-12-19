@@ -19,6 +19,11 @@ export function createAdminController(service = adminService) {
       res.status(200).json(success('Platform analytics retrieved.', analytics));
     }),
 
+    listCategories: asyncHandler(async (_req, res) => {
+      const categories = await service.listCategories();
+      res.status(200).json(success('Categories retrieved.', categories));
+    }),
+
     listTransactions: asyncHandler(async (req, res) => {
       const transactions = await service.listTransactions(req.validatedQuery);
       res.status(200).json(success('Transactions retrieved.', transactions));

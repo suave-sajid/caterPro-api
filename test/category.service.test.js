@@ -16,6 +16,9 @@ function createHarness() {
         .filter((record) => record.isActive)
         .sort((left, right) => left.name.localeCompare(right.name));
     },
+    async findAll() {
+      return [...rows.values()].sort((left, right) => left.name.localeCompare(right.name));
+    },
     async findActiveById(id) {
       const record = rows.get(id);
       return record?.isActive ? record : null;
@@ -46,6 +49,12 @@ function createHarness() {
     async countByCategory() {
       return this.references;
     },
+    async countByCategoryIds(ids) {
+      return ids.map((id) => ({
+        _id: id,
+        packageCount: this.references,
+      }));
+    },
   };
 
   return {
@@ -68,6 +77,7 @@ test('category create, read, update, activate, deactivate, and delete', async ()
 
   await service.setActive(created._id, false);
   assert.deepEqual(await service.listActive(), []);
+  assert.deepEqual((await service.listAll()).map((category) => category.packageCount), [0]);
   await assert.rejects(
     service.getActiveById(created._id),
     (error) => error.statusCode === 404,

@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import Category from '../categories/category.model.js';
 import CateringPackage from './package.model.js';
 
 function escapeRegex(value) {
@@ -51,6 +53,111 @@ export function buildPackageSort(sort) {
   return { createdAt: -1, _id: -1 };
 }
 
+export function buildCategoryPackageCountsPipeline(categoryIds) {
+  return [
+    { $match: { categoryId: { $in: categoryIds } } },
+    {
+      $group: {
+        _id: '$categoryId',
+        packageCount: { $sum: 1 },
+      },
+    },
+  ];
+}
+
+function buildAdminPackageFilter(filters) {
+  const filter = buildPackageFilter(filters);
+  if (filters.categoryId) {
+    filter.categoryId = new mongoose.Types.ObjectId(filters.categoryId);
+  }
+  return filter;
+}
+
+export function buildAdminPackageListPipeline(
+  filters,
+  {
+    categoryCollectionName = Category.collection.name,
+    userCollectionName = 'user',
+  } = {},
+) {
+  const categoryMatch = buildAdminPackageFilter(filters);
+
+  return [
+    { $match: categoryMatch },
+    { $sort: buildPackageSort(filters.sort) },
+    { $skip: (filters.page - 1) * filters.limit },
+    { $limit: filters.limit },
+    {
+      $lookup: {
+        from: categoryCollectionName,
+        localField: 'categoryId',
+        foreignField: '_id',
+        as: 'category',
+      },
+    },
+    { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
+    {
+      $lookup: {
+        from: userCollectionName,
+        let: { managerId: '$managerId' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $or: [
+                  { $eq: ['$id', '$$managerId'] },
+                  { $eq: [{ $toString: '$_id' }, '$$managerId'] },
+                ],
+              },
+            },
+          },
+          { $project: { _id: 1, id: 1, name: 1, email: 1, image: 1 } },
+          { $limit: 1 },
+        ],
+        as: 'manager',
+      },
+    },
+    { $unwind: { path: '$manager', preserveNullAndEmptyArrays: true } },
+    {
+      $project: {
+        _id: 0,
+        id: { $toString: '$_id' },
+        name: 1,
+        images: 1,
+        category: {
+          $cond: [
+            { $ifNull: ['$category._id', false] },
+            {
+              id: { $toString: '$category._id' },
+              name: '$category.name',
+              image: { $ifNull: ['$category.image', null] },
+              isActive: '$category.isActive',
+            },
+            null,
+          ],
+        },
+        pricePerPerson: 1,
+        manager: {
+          $cond: [
+            { $ifNull: ['$manager._id', false] },
+            {
+              id: {
+                $ifNull: ['$manager.id', { $toString: '$manager._id' }],
+              },
+              name: { $ifNull: ['$manager.name', null] },
+              email: { $ifNull: ['$manager.email', null] },
+              image: { $ifNull: ['$manager.image', null] },
+            },
+            null,
+          ],
+        },
+        status: 1,
+        createdAt: 1,
+      },
+    },
+  ];
+}
+
 export function buildPagination(totalCount, page, limit) {
   return {
     totalCount,
@@ -85,6 +192,13 @@ export default {
     return CateringPackage.countDocuments({ categoryId });
   },
 
+  countByCategoryIds(categoryIds) {
+    if (categoryIds.length === 0) return Promise.resolve([]);
+    return CateringPackage.aggregate(
+      buildCategoryPackageCountsPipeline(categoryIds),
+    );
+  },
+
   findById(id) {
     return CateringPackage.findById(id).lean();
   },
@@ -101,6 +215,19 @@ export default {
   listAll(filters) {
     const filter = buildPackageFilter(filters);
     return findPage(filter, filters);
+  },
+
+  async listAdmin(filters) {
+    const filter = buildAdminPackageFilter(filters);
+    const [items, totalCount] = await Promise.all([
+      CateringPackage.aggregate(buildAdminPackageListPipeline(filters)),
+      CateringPackage.countDocuments(filter),
+    ]);
+
+    return {
+      items,
+      pagination: buildPagination(totalCount, filters.page, filters.limit),
+    };
   },
 
   updateById(id, managerId, changes) {

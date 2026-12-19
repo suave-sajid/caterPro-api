@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import mongoose from 'mongoose';
+import {
+  buildAdminPackageListPipeline,
+  buildCategoryPackageCountsPipeline,
+} from '../src/modules/packages/package.repository.js';
 import { createPackageService } from '../src/modules/packages/package.service.js';
 
 const categoryId = '64b64c0f9f1f1f1f1f1f1111';
@@ -38,6 +43,10 @@ function createHarness() {
     },
     async listAll(filters) {
       calls.push(['listAll', filters]);
+      return { items: [record], pagination: { totalCount: 1, currentPage: 1, totalPages: 1, pageSize: 20 } };
+    },
+    async listAdmin(filters) {
+      calls.push(['listAdmin', filters]);
       return { items: [record], pagination: { totalCount: 1, currentPage: 1, totalPages: 1, pageSize: 20 } };
     },
     async updateById(id, managerId, changes) {
@@ -80,10 +89,28 @@ function createHarness() {
     async findActiveIds() {
       return [categoryId];
     },
+    async findById(id) {
+      return id === categoryId
+        ? { _id: categoryId, name: 'Buffet', image: null, isActive: true }
+        : null;
+    },
+  };
+  const users = {
+    async findById(id) {
+      return id === 'manager-1'
+        ? {
+          id,
+          name: 'Manager One',
+          email: 'manager@example.com',
+          image: null,
+          phoneNumber: 'must not be exposed',
+        }
+        : null;
+    },
   };
 
   return {
-    service: createPackageService({ packages, categories }),
+    service: createPackageService({ packages, categories, users }),
     calls,
   };
 }
@@ -156,6 +183,88 @@ test('admin package updates preserve package ownership and archive instead of de
   const archived = await service.adminArchive(packageId);
   assert.equal(archived.status, 'archived');
   assert.deepEqual(calls.find(([name]) => name === 'adminArchiveById').slice(1), [packageId]);
+});
+
+test('admin package list delegates filters and package details include category and safe manager data', async () => {
+  const { service, calls } = createHarness();
+  const filters = {
+    page: 1,
+    limit: 20,
+    search: 'Classic',
+    categoryId,
+    status: 'published',
+    sort: 'price_asc',
+  };
+
+  await service.listAll(filters);
+  assert.deepEqual(calls.find(([name]) => name === 'listAdmin')[1], filters);
+
+  const details = await service.getAdminById(packageId);
+  assert.deepEqual(details.category, {
+    id: categoryId,
+    name: 'Buffet',
+    image: null,
+    isActive: true,
+  });
+  assert.deepEqual(details.manager, {
+    id: 'manager-1',
+    name: 'Manager One',
+    email: 'manager@example.com',
+    image: null,
+  });
+  assert.equal(details.phoneNumber, undefined);
+  assert.equal(details.manager.phoneNumber, undefined);
+  assert.equal(details.id, packageId);
+  await assert.rejects(
+    service.getAdminById('missing-package'),
+    (error) => error.statusCode === 404 && error.code === 'PACKAGE_NOT_FOUND',
+  );
+});
+
+test('admin package list pipeline filters, paginates, and limits joined manager fields', () => {
+  const filters = {
+    page: 2,
+    limit: 5,
+    search: ' Classic ',
+    categoryId,
+    status: 'published',
+    sort: 'price_desc',
+  };
+  const pipeline = buildAdminPackageListPipeline(filters, {
+    categoryCollectionName: 'categories',
+    userCollectionName: 'user',
+  });
+
+  test('category package counts aggregate only requested category IDs', () => {
+    const categoryIds = [
+      new mongoose.Types.ObjectId(categoryId),
+      new mongoose.Types.ObjectId('64b64c0f9f1f1f1f1f1f3333'),
+    ];
+    assert.deepEqual(buildCategoryPackageCountsPipeline(categoryIds), [
+      { $match: { categoryId: { $in: categoryIds } } },
+      {
+        $group: {
+          _id: '$categoryId',
+          packageCount: { $sum: 1 },
+        },
+      },
+    ]);
+  });
+
+  assert.equal(
+    pipeline[0].$match.categoryId.toString(),
+    new mongoose.Types.ObjectId(categoryId).toString(),
+  );
+  assert.equal(pipeline[0].$match.status, 'published');
+  assert.equal(pipeline[0].$match.normalizedName.source, '^classic');
+  assert.deepEqual(pipeline[1].$sort, { pricePerPerson: -1, _id: 1 });
+  assert.deepEqual(pipeline.slice(2, 4), [{ $skip: 5 }, { $limit: 5 }]);
+  const managerLookup = pipeline.find((stage) => stage.$lookup?.from === 'user');
+  assert.ok(managerLookup);
+  assert.deepEqual(managerLookup.$lookup.pipeline[1], {
+    $project: { _id: 1, id: 1, name: 1, email: 1, image: 1 },
+  });
+  assert.equal(pipeline.at(-1).$project.id.$toString, '$_id');
 });
 
 test('public package lookup hides drafts and manager listings are owner-scoped', async () => {

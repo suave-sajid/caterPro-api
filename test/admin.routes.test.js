@@ -37,6 +37,7 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     'getDashboardSummary',
     'getOverview',
     'getAnalytics',
+    'listCategories',
     'listTransactions',
     'getTransaction',
     'listAwaitingPayment',
@@ -58,6 +59,8 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     assert.equal(response.status, 200);
     response = await fetch(`${url}/analytics`);
     assert.equal(response.status, 200);
+    response = await fetch(`${url}/categories`);
+    assert.equal(response.status, 200);
     response = await fetch(`${url}/customers?page=2&limit=5&search=taylor&status=active`);
     assert.equal(response.status, 200);
     response = await fetch(`${url}/customers/customer-1?page=3&limit=7`);
@@ -75,22 +78,24 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     'getDashboardSummary',
     'getOverview',
     'getAnalytics',
+    'listCategories',
     'listCustomers',
     'getCustomerDetails',
     'listTransactions',
     'listAwaitingPayment',
     'getTransaction',
   ]);
-  assert.deepEqual(calls[3][1], {
+  assert.deepEqual(calls[3], ['listCategories']);
+  assert.deepEqual(calls[4][1], {
     page: 2,
     limit: 5,
     search: 'taylor',
     status: 'active',
   });
-  assert.deepEqual(calls[4].slice(1), ['customer-1', { page: 3, limit: 7 }]);
-  assert.deepEqual(calls[5][1], { page: 2, limit: 5, paymentStatus: 'paid' });
-  assert.deepEqual(calls[6][1], { page: 3, limit: 7 });
-  assert.equal(calls[7][1], transactionId);
+  assert.deepEqual(calls[5].slice(1), ['customer-1', { page: 3, limit: 7 }]);
+  assert.deepEqual(calls[6][1], { page: 2, limit: 5, paymentStatus: 'paid' });
+  assert.deepEqual(calls[7][1], { page: 3, limit: 7 });
+  assert.equal(calls[8][1], transactionId);
 });
 
 test('admin endpoints reject non-admin and unauthenticated callers', async () => {
@@ -103,6 +108,8 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
     assert.equal(overviewResponse.status, 403);
     const customersResponse = await fetch(`${url}/customers`);
     assert.equal(customersResponse.status, 403);
+    const categoriesResponse = await fetch(`${url}/categories`);
+    assert.equal(categoriesResponse.status, 403);
   });
 
   await requestWithAdminRouter(createAdminRouter(), async (url) => {
@@ -112,5 +119,7 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
     assert.equal(overviewResponse.status, 401);
     const customersResponse = await fetch(`${url}/customers`);
     assert.equal(customersResponse.status, 401);
+    const categoriesResponse = await fetch(`${url}/categories`);
+    assert.equal(categoriesResponse.status, 401);
   });
 });

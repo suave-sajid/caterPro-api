@@ -1,5 +1,6 @@
 import AppError from '../../utils/AppError.js';
 import categoryRepository from '../categories/category.repository.js';
+import userRepository from '../users/user.repository.js';
 import packageRepository from './package.repository.js';
 
 function normalizeName(name) {
@@ -13,6 +14,7 @@ function notFound() {
 export function createPackageService({
   packages = packageRepository,
   categories = categoryRepository,
+  users = userRepository,
 } = {}) {
   async function requireActiveCategory(categoryId) {
     const category = await categories.findActiveById(categoryId);
@@ -65,7 +67,48 @@ export function createPackageService({
     },
 
     listAll(query) {
-      return packages.listAll(query);
+      return packages.listAdmin(query);
+    },
+
+    async getAdminById(id) {
+      const cateringPackage = await packages.findById(id);
+      if (!cateringPackage) throw notFound();
+
+      const [category, manager] = await Promise.all([
+        categories.findById(cateringPackage.categoryId),
+        users.findById(cateringPackage.managerId),
+      ]);
+
+      return {
+        id: String(cateringPackage._id ?? cateringPackage.id),
+        name: cateringPackage.name,
+        description: cateringPackage.description,
+        categoryId: String(cateringPackage.categoryId),
+        category: category
+          ? {
+            id: String(category._id ?? category.id),
+            name: category.name,
+            image: category.image ?? null,
+            isActive: category.isActive === true,
+          }
+          : null,
+        pricePerPerson: cateringPackage.pricePerPerson,
+        minimumGuestCount: cateringPackage.minimumGuestCount,
+        images: cateringPackage.images ?? [],
+        menuItems: cateringPackage.menuItems ?? [],
+        managerId: String(cateringPackage.managerId),
+        manager: manager
+          ? {
+            id: String(manager.id ?? manager._id),
+            name: typeof manager.name === 'string' ? manager.name : null,
+            email: typeof manager.email === 'string' ? manager.email : null,
+            image: typeof manager.image === 'string' ? manager.image : null,
+          }
+          : null,
+        status: cateringPackage.status,
+        createdAt: cateringPackage.createdAt ?? null,
+        updatedAt: cateringPackage.updatedAt ?? null,
+      };
     },
 
     async update(id, input, managerId) {

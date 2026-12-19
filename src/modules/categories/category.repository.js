@@ -9,6 +9,10 @@ export default {
     return Category.find({ isActive: true }).sort({ name: 1 }).lean();
   },
 
+  findAll() {
+    return Category.find({}).sort({ name: 1 }).lean();
+  },
+
   findActiveIds() {
     return Category.distinct('_id', { isActive: true });
   },

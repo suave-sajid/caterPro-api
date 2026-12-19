@@ -22,6 +22,7 @@ export function createAdminRouter({
   router.get('/dashboard', ...adminOnly, controller.dashboardSummary);
   router.get('/overview', ...adminOnly, controller.overview);
   router.get('/analytics', ...adminOnly, controller.analytics);
+  router.get('/categories', ...adminOnly, controller.listCategories);
   router.get(
     '/customers',
     ...adminOnly,

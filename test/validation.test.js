@@ -6,6 +6,7 @@ import {
   updateCategorySchema,
 } from '../src/modules/categories/category.validation.js';
 import {
+  adminPackageQuerySchema,
   createPackageSchema,
   publicPackageQuerySchema,
   updatePackageSchema,
@@ -77,6 +78,20 @@ test('package list validation coerces pagination and checks price bounds', () =>
     minPrice: '20',
     maxPrice: '50',
     sort: 'price_desc',
+  });
+
+  test('admin package filters accept category and supported package statuses', () => {
+    const result = adminPackageQuerySchema.safeParse({
+      page: '2',
+      limit: '10',
+      search: 'Buffet',
+      categoryId: '64b64c0f9f1f1f1f1f1f1111',
+      status: 'archived',
+    });
+    assert.equal(result.success, true);
+    assert.equal(result.data.page, 2);
+    assert.equal(result.data.status, 'archived');
+    assert.equal(adminPackageQuerySchema.safeParse({ status: 'inactive' }).success, false);
   });
   assert.equal(result.success, true);
   assert.equal(result.data.page, 2);

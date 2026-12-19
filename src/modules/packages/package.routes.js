@@ -45,6 +45,13 @@ export function createPackageRouter({
     validateRequest(adminPackageQuerySchema, 'query'),
     controller.listAll,
   );
+  router.get(
+    '/admin/:id',
+    authenticateAdmin,
+    authorize('admin'),
+    validateRequest(packageIdParamsSchema, 'params'),
+    controller.getAdminById,
+  );
   router.patch(
     '/admin/:id/visibility',
     authenticateAdmin,

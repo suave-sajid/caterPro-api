@@ -1,5 +1,6 @@
 import AppError from '../../utils/AppError.js';
 import bookingRepository from '../bookings/booking.repository.js';
+import categoryService from '../categories/category.service.js';
 import userRepository, { customerRoles } from '../users/user.repository.js';
 import adminRepository from './admin.repository.js';
 
@@ -19,6 +20,7 @@ export function createAdminService({
   admin = adminRepository,
   bookings = bookingRepository,
   users = userRepository,
+  categories = categoryService,
 } = {}) {
   return {
     getDashboardSummary() {
@@ -31,6 +33,10 @@ export function createAdminService({
 
     getAnalytics() {
       return admin.analytics();
+    },
+
+    listCategories() {
+      return categories.listAll();
     },
 
     listTransactions(query) {

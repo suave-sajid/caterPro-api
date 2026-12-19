@@ -110,6 +110,10 @@ test('package writes are manager-only and assign packages to the authenticated o
       calls.push(['listAll', query]);
       return pagination(query);
     },
+    async getAdminById(id) {
+      calls.push(['getAdminById', id]);
+      return { id, status: 'draft' };
+    },
     async adminUpdate(id, input) {
       calls.push(['adminUpdate', id, input]);
       return { _id: id, ...input };
@@ -197,6 +201,10 @@ test('package writes are manager-only and assign packages to the authenticated o
       assert.equal(response.status, 200);
       assert.equal(calls.find(([operation]) => operation === 'listAll')[1].status, 'archived');
 
+      response = await fetch(`${url}/admin/64b64c0f9f1f1f1f1f1f2222`);
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).data.status, 'draft');
+
       response = await fetch(`${url}/admin/64b64c0f9f1f1f1f1f1f2222`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -223,8 +231,13 @@ test('package writes are manager-only and assign packages to the authenticated o
       authenticateAdmin: authenticateAs({ id: 'manager-1', role: 'Catering Manager' }),
     }),
     async (url) => {
-      const response = await fetch(`${url}/admin`);
-      assert.equal(response.status, 403);
+      for (const path of [
+        '/admin',
+        '/admin/64b64c0f9f1f1f1f1f1f2222',
+      ]) {
+        const response = await fetch(`${url}${path}`);
+        assert.equal(response.status, 403);
+      }
     },
   );
 });

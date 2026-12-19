@@ -22,6 +22,24 @@ export function createCategoryService({
       return categories.findActive();
     },
 
+    async listAll() {
+      const allCategories = await categories.findAll();
+      const counts = await packages.countByCategoryIds(
+        allCategories.map((category) => category._id),
+      );
+      const countsByCategoryId = new Map(
+        counts.map(({ _id, packageCount }) => [
+          String(_id),
+          packageCount,
+        ]),
+      );
+
+      return allCategories.map((category) => ({
+        ...category,
+        packageCount: countsByCategoryId.get(String(category._id)) ?? 0,
+      }));
+    },
+
     async getActiveById(id) {
       const category = await categories.findActiveById(id);
       if (!category) {

@@ -29,6 +29,11 @@ export function createPackageController(service = packageService) {
       res.status(200).json(success('All packages retrieved.', result));
     }),
 
+    getAdminById: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.getAdminById(req.params.id);
+      res.status(200).json(success('Package retrieved.', cateringPackage));
+    }),
+
     update: asyncHandler(async (req, res) => {
       const cateringPackage = await service.update(
         req.params.id,

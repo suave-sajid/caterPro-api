@@ -168,3 +168,20 @@ test('admin customer details include scoped booking history and reject non-custo
     (error) => error.statusCode === 404 && error.code === 'CUSTOMER_NOT_FOUND',
   );
 });
+
+test('admin category list uses the repository list that includes inactive categories', async () => {
+  const categories = [
+    { _id: 'category-1', name: 'Active category', isActive: true },
+    { _id: 'category-2', name: 'Inactive category', isActive: false },
+  ];
+  const service = createAdminService({
+    admin: {},
+    categories: {
+      async listAll() {
+        return categories;
+      },
+    },
+  });
+
+  assert.deepEqual(await service.listCategories(), categories);
+});
