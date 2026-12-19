@@ -1,6 +1,7 @@
 import AppError from '../../utils/AppError.js';
 import categoryRepository from '../categories/category.repository.js';
 import packageRepository from '../packages/package.repository.js';
+import userRepository from '../users/user.repository.js';
 import bookingRepository from './booking.repository.js';
 
 const cancellableStatuses = ['pending', 'confirmed'];
@@ -21,6 +22,7 @@ export function createBookingService({
   bookings = bookingRepository,
   packages = packageRepository,
   categories = categoryRepository,
+  users = userRepository,
 } = {}) {
   async function transitionForManager(id, managerId, currentStatus, changes) {
     const booking = await bookings.findForManager(id, managerId);
@@ -111,6 +113,19 @@ export function createBookingService({
 
     listReceived(query, managerId) {
       return bookings.listForManager(managerId, query);
+    },
+
+    async listAdmin(query) {
+      const customerIds = query.customerName
+        ? await users.findCustomerIdsByName(query.customerName)
+        : undefined;
+      return bookings.listAdmin(query, customerIds);
+    },
+
+    async getAdminById(id) {
+      const booking = await bookings.findForAdmin(id);
+      if (!booking) throw notFound();
+      return booking;
     },
 
     async confirm(id, managerId) {

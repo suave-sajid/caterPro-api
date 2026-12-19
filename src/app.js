@@ -8,6 +8,7 @@ import categoryRoutes from './modules/categories/category.routes.js';
 import packageRoutes from './modules/packages/package.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import bookingRoutes from './modules/bookings/booking.routes.js';
+import adminRoutes from './modules/admin/admin.routes.js';
 
 const app = express();
 
@@ -22,6 +23,7 @@ app.use('/api/v1/categories', categoryRoutes);
 app.use('/api/v1/packages', packageRoutes);
 app.use('/api/v1/users', userRoutes);
 app.use('/api/v1/bookings', bookingRoutes);
+app.use('/api/v1/admin', adminRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

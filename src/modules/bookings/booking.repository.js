@@ -25,6 +25,27 @@ async function findPage(filter, { page, limit }) {
   };
 }
 
+export function buildAdminFilter({
+  managerId,
+  eventDateFrom,
+  eventDateTo,
+  bookingStatus,
+  paymentStatus,
+}, customerIds) {
+  const filter = {};
+  if (managerId) filter.managerId = managerId;
+  if (bookingStatus) filter.bookingStatus = bookingStatus;
+  if (paymentStatus) filter.paymentStatus = paymentStatus;
+  if (customerIds) filter.customerId = { $in: customerIds };
+
+  if (eventDateFrom || eventDateTo) {
+    filter.eventDate = {};
+    if (eventDateFrom) filter.eventDate.$gte = eventDateFrom;
+    if (eventDateTo) filter.eventDate.$lte = eventDateTo;
+  }
+  return filter;
+}
+
 export default {
   create(data) {
     return Booking.create(data);
@@ -48,6 +69,25 @@ export default {
 
   listAll(pagination) {
     return findPage({}, pagination);
+  },
+
+  listAdmin(filters, customerIds) {
+    return findPage(buildAdminFilter(filters, customerIds), filters);
+  },
+
+  findForAdmin(id) {
+    return Booking.findById(id).lean();
+  },
+
+  listTransactions({ page, limit, paymentStatus }) {
+    return findPage(paymentStatus ? { paymentStatus } : {}, { page, limit });
+  },
+
+  listAwaitingPayment({ page, limit }) {
+    return findPage({
+      bookingStatus: 'completed',
+      paymentStatus: 'due',
+    }, { page, limit });
   },
 
   updateStatus(id, ownership, currentStatuses, changes) {

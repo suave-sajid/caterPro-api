@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import app from '../src/app.js';
 
-test('main app mounts health, category, package, and booking routes with CORS', async () => {
+test('main app mounts health, category, package, booking, and admin routes with CORS', async () => {
   const server = app.listen(0);
   await once(server, 'listening');
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -25,6 +25,18 @@ test('main app mounts health, category, package, and booking routes with CORS', 
     const booking = await fetch(`${baseUrl}/api/v1/bookings/not-an-id`);
     assert.equal(booking.status, 401);
     assert.equal((await booking.json()).error.code, 'UNAUTHENTICATED');
+
+    const admin = await fetch(`${baseUrl}/api/v1/admin/dashboard`);
+    assert.equal(admin.status, 401);
+    assert.equal((await admin.json()).error.code, 'UNAUTHENTICATED');
+
+    const adminUsers = await fetch(`${baseUrl}/api/v1/users`);
+    assert.equal(adminUsers.status, 401);
+    assert.equal((await adminUsers.json()).error.code, 'UNAUTHENTICATED');
+
+    const adminPackages = await fetch(`${baseUrl}/api/v1/packages/admin`);
+    assert.equal(adminPackages.status, 401);
+    assert.equal((await adminPackages.json()).error.code, 'UNAUTHENTICATED');
 
     const preflight = await fetch(`${baseUrl}/api/v1/packages`, {
       method: 'OPTIONS',

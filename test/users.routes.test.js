@@ -9,6 +9,7 @@ import { createUserService } from '../src/modules/users/user.service.js';
 
 async function requestWithUserRouter(router, action) {
   const app = express();
+  app.use(express.json());
   app.use('/api/v1/users', router);
   app.use(errorHandler);
   const server = app.listen(0);
@@ -74,15 +75,79 @@ test('admin can list paginated basic user details without sensitive fields', asy
         'email',
         'role',
         'banned',
+        'active',
         'createdAt',
       ]);
       assert.equal(result.items[0].id, 'user-1');
       assert.equal(result.items[0].name, 'Taylor Example');
       assert.equal(result.items[0].banned, true);
+      assert.equal(result.items[0].active, false);
       assert.equal(result.items[0].password, undefined);
       assert.equal(result.pagination.pageSize, 5);
     },
   );
+});
+
+test('admin user routes list, view, authorize, change roles, and toggle manager accounts', async () => {
+  const calls = [];
+  const service = {
+    async list(query) {
+      calls.push(['list', query]);
+      return { items: [], pagination: { currentPage: query.page } };
+    },
+    async getById(id) {
+      calls.push(['getById', id]);
+      return { id };
+    },
+    async authorizeManager(id) {
+      calls.push(['authorizeManager', id]);
+      return { id, role: 'Catering Manager' };
+    },
+    async updateRole(id, role) {
+      calls.push(['updateRole', id, role]);
+      return { id, role };
+    },
+    async setManagerActive(id, active) {
+      calls.push(['setManagerActive', id, active]);
+      return { id, active };
+    },
+  };
+  const router = createUserRouter({
+    controller: createUserController(service),
+    authenticate: authenticateAs({ id: 'admin-1', role: 'Admin' }),
+  });
+
+  await requestWithUserRouter(router, async (url) => {
+    let response = await fetch(`${url}?search=alex&role=catering-manager&status=active`);
+    assert.equal(response.status, 200);
+    response = await fetch(`${url}/user-1`);
+    assert.equal(response.status, 200);
+    response = await fetch(`${url}/user-1/authorize-manager`, { method: 'PATCH' });
+    assert.equal(response.status, 200);
+    response = await fetch(`${url}/user-1/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'Customer' }),
+    });
+    assert.equal(response.status, 200);
+    response = await fetch(`${url}/user-1/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: false }),
+    });
+    assert.equal(response.status, 200);
+  });
+
+  assert.deepEqual(calls.map(([method]) => method), [
+    'list',
+    'getById',
+    'authorizeManager',
+    'updateRole',
+    'setManagerActive',
+  ]);
+  assert.equal(calls[0][1].role, 'catering-manager');
+  assert.equal(calls[3][2], 'Customer');
+  assert.equal(calls[4][2], false);
 });
 
 test('non-admin users cannot list user records', async () => {
@@ -110,6 +175,32 @@ test('user list rejects invalid pagination', async () => {
     async (url) => {
       const response = await fetch(`${url}?page=0`);
       assert.equal(response.status, 400);
+    },
+  );
+});
+
+test('user role endpoint rejects administrator assignment and unknown fields', async () => {
+  await requestWithUserRouter(
+    createUserRouter({
+      authenticate: authenticateAs({ id: 'admin-1', role: 'Admin' }),
+      controller: createUserController({
+        async updateRole() {
+          assert.fail('invalid role payload must not reach the controller');
+        },
+      }),
+    }),
+    async (url) => {
+      for (const body of [
+        { role: 'Admin' },
+        { role: 'Catering Manager', banned: false },
+      ]) {
+        const response = await fetch(`${url}/user-1/role`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(response.status, 400);
+      }
     },
   );
 });

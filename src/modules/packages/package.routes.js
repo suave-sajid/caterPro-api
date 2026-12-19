@@ -1,12 +1,17 @@
 import express from 'express';
-import authenticateSession, { requireRole } from '../../middleware/authenticate.js';
+import authenticateSession, {
+  createJwtAuthenticate,
+  requireRole,
+} from '../../middleware/authenticate.js';
 import validateRequest from '../../middleware/validateRequest.js';
 import packageController from './package.controller.js';
 import {
+  adminPackageQuerySchema,
   createMenuItemSchema,
   createPackageSchema,
   managerPackageQuerySchema,
   menuItemParamsSchema,
+  packageVisibilitySchema,
   packageIdParamsSchema,
   publicPackageQuerySchema,
   updateMenuItemSchema,
@@ -16,6 +21,7 @@ import {
 export function createPackageRouter({
   controller = packageController,
   authenticate = authenticateSession,
+  authenticateAdmin = createJwtAuthenticate(),
   authorize = requireRole,
 } = {}) {
   const router = express.Router();
@@ -31,6 +37,36 @@ export function createPackageRouter({
     authorize('catering-manager'),
     validateRequest(managerPackageQuerySchema, 'query'),
     controller.listMine,
+  );
+  router.get(
+    '/admin',
+    authenticateAdmin,
+    authorize('admin'),
+    validateRequest(adminPackageQuerySchema, 'query'),
+    controller.listAll,
+  );
+  router.patch(
+    '/admin/:id/visibility',
+    authenticateAdmin,
+    authorize('admin'),
+    validateRequest(packageIdParamsSchema, 'params'),
+    validateRequest(packageVisibilitySchema),
+    controller.updateVisibility,
+  );
+  router.patch(
+    '/admin/:id',
+    authenticateAdmin,
+    authorize('admin'),
+    validateRequest(packageIdParamsSchema, 'params'),
+    validateRequest(updatePackageSchema),
+    controller.adminUpdate,
+  );
+  router.delete(
+    '/admin/:id',
+    authenticateAdmin,
+    authorize('admin'),
+    validateRequest(packageIdParamsSchema, 'params'),
+    controller.adminArchive,
   );
   router.post(
     '/',

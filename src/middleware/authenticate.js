@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import config from '../config/env.js';
+import userRepository from '../modules/users/user.repository.js';
 import AppError from '../utils/AppError.js';
 
 const betterAuthJwtAlgorithms = ['EdDSA', 'ES256', 'ES512', 'PS256', 'RS256'];
@@ -55,6 +56,7 @@ export function createAuthenticate({
 
 export function createJwtAuthenticate({
   authUrl = config.betterAuthUrl,
+  resolveUser = userRepository.findAuthUserById,
   jwks = createRemoteJWKSet(new URL('/api/auth/jwks', authUrl), {
     timeoutDuration: 5000,
   }),
@@ -66,22 +68,13 @@ export function createJwtAuthenticate({
       return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
     }
 
+    let payload;
     try {
-      const { payload } = await jwtVerify(match[1], jwks, {
+      ({ payload } = await jwtVerify(match[1], jwks, {
         issuer: authUrl,
         audience: authUrl,
         algorithms: betterAuthJwtAlgorithms,
-      });
-
-      if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
-        return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
-      }
-
-      req.authUser = {
-        id: payload.sub,
-        role: typeof payload.role === 'string' ? payload.role : undefined,
-      };
-      return next();
+      }));
     } catch (error) {
       if (error instanceof TypeError || error?.code === 'ERR_JWKS_TIMEOUT') {
         return next(new AppError(
@@ -92,6 +85,30 @@ export function createJwtAuthenticate({
       }
       return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
     }
+
+    if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
+      return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
+    }
+
+    let user;
+    try {
+      user = await resolveUser(payload.sub);
+    } catch {
+      return next(new AppError(
+        'Authentication service is unavailable.',
+        503,
+        'AUTHENTICATION_UNAVAILABLE',
+      ));
+    }
+    if (!user || user.banned === true) {
+      return next(new AppError('Authentication is required.', 401, 'UNAUTHENTICATED'));
+    }
+
+    req.authUser = {
+      id: payload.sub,
+      role: typeof user.role === 'string' ? user.role : undefined,
+    };
+    return next();
   };
 }
 

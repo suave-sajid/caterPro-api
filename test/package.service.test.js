@@ -44,8 +44,16 @@ function createHarness() {
       calls.push(['updateById', id, managerId, changes]);
       return id === record._id ? { ...record, ...changes } : null;
     },
+    async adminUpdateById(id, changes) {
+      calls.push(['adminUpdateById', id, changes]);
+      return id === record._id ? { ...record, ...changes } : null;
+    },
     async archiveById(id, managerId) {
       calls.push(['archiveById', id, managerId]);
+      return id === record._id ? { ...record, status: 'archived' } : null;
+    },
+    async adminArchiveById(id) {
+      calls.push(['adminArchiveById', id]);
       return id === record._id ? { ...record, status: 'archived' } : null;
     },
     async addMenuItem(id, managerId, item) {
@@ -126,6 +134,28 @@ test('a manager cannot update another manager package', async () => {
     (error) => error.statusCode === 404,
   );
   assert.equal(calls.some(([name]) => name === 'updateById'), false);
+});
+
+test('admin package updates preserve package ownership and archive instead of deleting', async () => {
+  const { service, calls } = createHarness();
+  const updated = await service.adminUpdate(packageId, {
+    name: 'Admin Updated Buffet',
+    pricePerPerson: 50,
+  });
+  assert.equal(updated.normalizedName, 'admin updated buffet');
+  assert.deepEqual(calls.find(([name]) => name === 'adminUpdateById').slice(1), [
+    packageId,
+    {
+      name: 'Admin Updated Buffet',
+      pricePerPerson: 50,
+      normalizedName: 'admin updated buffet',
+    },
+  ]);
+  assert.equal(updated.managerId, 'manager-1');
+
+  const archived = await service.adminArchive(packageId);
+  assert.equal(archived.status, 'archived');
+  assert.deepEqual(calls.find(([name]) => name === 'adminArchiveById').slice(1), [packageId]);
 });
 
 test('public package lookup hides drafts and manager listings are owner-scoped', async () => {

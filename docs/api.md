@@ -13,7 +13,7 @@ All routes are prefixed with `/api/v1`. Responses use this envelope:
 
 Errors use `success: false`, `data: null`, and an `error` object containing a stable `code`. Validation failures may include path/message details.
 
-Existing protected routes validate the incoming Better Auth session cookie against the configured web app's `/api/auth/get-session` endpoint. Booking routes instead require a Better Auth JWT in `Authorization: Bearer <token>`; obtain it from the web app's authenticated `/api/auth/token` endpoint. JWT signatures are verified against `/api/auth/jwks`, including issuer and audience claims. Requests without a valid token/session receive `401`; authenticated users without the required role receive `403`.
+Category and manager package routes validate the Better Auth session cookie against the configured web app's `/api/auth/get-session` endpoint. Booking, user-management, admin-package, dashboard, analytics, and transaction routes require a Better Auth JWT in `Authorization: Bearer <token>`; obtain it from the web app's authenticated `/api/auth/token` endpoint. JWT signatures are verified against `/api/auth/jwks`, including issuer and audience claims. The API also checks the current user record and role, so deactivated users or changed roles take effect immediately. Requests without a valid token/session receive `401`; authenticated users without the required role receive `403`.
 
 ## Categories
 
@@ -146,6 +146,17 @@ Content-Type: application/json
 
 `DELETE /packages/:id` changes status to `archived` so package history and future booking references are not broken. Category deletion returns `409 CATEGORY_IN_USE` while any package, including an archived package, references that category.
 
+### Admin package management
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| GET | `/packages/admin` | Admin | Lists packages across all visibility states |
+| PATCH | `/packages/admin/:id` | Admin | Updates package information |
+| PATCH | `/packages/admin/:id/visibility` | Admin | Sets visibility to `draft` or `published` |
+| DELETE | `/packages/admin/:id` | Admin | Archives an inappropriate package without deleting it |
+
+Admin package listing supports the package filters and pagination documented above. Package updates cannot change `managerId`; archived packages cannot be edited or republished. Archiving preserves the package document referenced by existing bookings.
+
 ## Bookings
 
 | Method | Path | Access | Behavior |
@@ -159,12 +170,15 @@ Content-Type: application/json
 | PATCH | `/bookings/:id/reject` | Owning Catering Manager | Rejects a pending booking |
 | PATCH | `/bookings/:id/complete` | Owning Catering Manager | Marks a confirmed booking completed |
 | GET | `/bookings/admin` | Admin | Lists all bookings |
+| GET | `/bookings/admin/:id` | Admin | Gets booking details |
 
 Booking creation accepts `packageId`, `eventDate` (ISO 8601 timestamp with timezone), `eventLocation`, `guestCount`, and optional `specialRequests`. Customer and manager IDs, booking and payment statuses, and `totalPrice` are never accepted from the request. The API derives the customer from the verified JWT, the manager and package price from the selected package, and computes `totalPrice` as `pricePerPerson × guestCount`. Only published packages in active categories can be booked, guest counts must meet the package minimum, and event dates must be in the future.
 
 Booking statuses are `pending`, `confirmed`, `rejected`, `completed`, and `cancelled`. Managers can confirm or reject only pending bookings and complete only confirmed bookings. Customers can cancel pending or confirmed bookings only before the event date. A new booking's `paymentStatus` is `not_due`; it becomes `due` only after completion. No payment endpoint or processing is implemented.
 
 Booking lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`) and return `items` with pagination metadata. Managers can only access bookings assigned to their own user ID; customer detail and cancellation operations are scoped to the requesting customer.
+
+The admin booking list additionally supports `managerId`, `eventDateFrom`, `eventDateTo`, `bookingStatus`, `paymentStatus`, and `customerName`. Date bounds are inclusive ISO 8601 timestamps with timezone; `customerName` searches customer accounts. Pagination remains capped at 100.
 
 Example:
 
@@ -182,13 +196,48 @@ Content-Type: application/json
 }
 ```
 
+## Admin platform management
+
+All routes in this section require an Admin JWT.
+
+### User management
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/users` | Lists customers and catering managers |
+| GET | `/users/:id` | Gets a user record |
+| PATCH | `/users/:id/authorize-manager` | Promotes a customer to `Catering Manager` |
+| PATCH | `/users/:id/role` | Changes a customer or manager role |
+| PATCH | `/users/:id/status` | Activates/deactivates a manager with `{ "active": false }` (or `true` to reactivate) |
+
+`GET /users` supports `search` (name/email), `role` (`customer` or `catering-manager`), `status` (`active` or `inactive`), `page`, and `limit` (maximum 100). Role changes accept only `Customer` or `Catering Manager`; this API cannot grant or alter administrator roles. Manager deactivation sets Better Auth's `banned` state, and reactivation clears the ban fields.
+
+### Dashboard and analytics
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/admin/dashboard` | Returns total customers, managers, packages, bookings, completed events, verified revenue, and completed bookings awaiting payment |
+| GET | `/admin/analytics` | Returns monthly bookings, monthly verified revenue, booking status distribution, and the ten most popular packages |
+
+Dashboard and analytics results use MongoDB aggregation pipelines. Monthly bookings are grouped by booking creation month; verified revenue is grouped by event month and includes only completed bookings marked `paymentStatus: "paid"`. The revenue total uses the same completed/paid rule. No payment processing or mark-paid endpoint exists in this API, so revenue remains zero until a trusted payment integration records paid bookings.
+
+### Transactions and payment monitoring
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/admin/transactions` | Lists booking payment records; optional `paymentStatus` filter |
+| GET | `/admin/transactions/:id` | Gets payment details for a booking |
+| GET | `/admin/transactions/awaiting-payment` | Lists completed bookings with payment due |
+
+Transaction records are read-only views over booking totals and payment statuses; there is no separate payment transaction model or gateway processing. Transaction lists support `page` and `limit` (maximum 100). `paymentStatus` may be `not_due`, `due`, or `paid`.
+
 ## Common status codes
 
 - `200` successful read/update/archive
-- `201` created category/package/menu item
-- `400` invalid input or category assignment
-- `401` missing or invalid Better Auth session or booking JWT
-- `403` authenticated user lacks the required role
+- `201` created category/package/menu item/booking
+- `400` invalid input, date range, or category assignment
+- `401` missing or invalid Better Auth session or JWT
+- `403` authenticated user lacks the required role or attempts a forbidden role change
 - `404` resource missing
-- `409` duplicate category, category in use, unavailable package, invalid booking transition, or archived package mutation
+- `409` duplicate category, category in use, unavailable package, invalid booking transition, concurrent role change, or archived package mutation
 - `503` Better Auth session or JWKS verification is unavailable

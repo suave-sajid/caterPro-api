@@ -1,0 +1,34 @@
+import asyncHandler from '../../utils/asyncHandler.js';
+import { success } from '../../utils/apiResponse.js';
+import adminService from './admin.service.js';
+
+export function createAdminController(service = adminService) {
+  return {
+    dashboardSummary: asyncHandler(async (_req, res) => {
+      const summary = await service.getDashboardSummary();
+      res.status(200).json(success('Dashboard summary retrieved.', summary));
+    }),
+
+    analytics: asyncHandler(async (_req, res) => {
+      const analytics = await service.getAnalytics();
+      res.status(200).json(success('Platform analytics retrieved.', analytics));
+    }),
+
+    listTransactions: asyncHandler(async (req, res) => {
+      const transactions = await service.listTransactions(req.validatedQuery);
+      res.status(200).json(success('Transactions retrieved.', transactions));
+    }),
+
+    getTransaction: asyncHandler(async (req, res) => {
+      const transaction = await service.getTransaction(req.params.id);
+      res.status(200).json(success('Transaction retrieved.', transaction));
+    }),
+
+    listAwaitingPayment: asyncHandler(async (req, res) => {
+      const bookings = await service.listAwaitingPayment(req.validatedQuery);
+      res.status(200).json(success('Completed bookings awaiting payment retrieved.', bookings));
+    }),
+  };
+}
+
+export default createAdminController();

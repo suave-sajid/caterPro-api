@@ -10,6 +10,28 @@ const userProjection = {
   createdAt: 1,
 };
 
+export const customerRoles = ['Customer', 'customer'];
+export const managerRoles = [
+  'Catering Manager',
+  'catering manager',
+  'catering-manager',
+  'catering_manager',
+  'Manager',
+  'manager',
+];
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getUserIdFilter(id) {
+  const alternatives = [{ id }, { _id: id }];
+  if (mongoose.Types.ObjectId.isValid(id)) {
+    alternatives.push({ _id: new mongoose.Types.ObjectId(id) });
+  }
+  return { $or: alternatives };
+}
+
 function buildPagination(totalCount, page, limit) {
   return {
     totalCount,
@@ -19,21 +41,102 @@ function buildPagination(totalCount, page, limit) {
   };
 }
 
-export default {
-  async list({ page, limit }) {
-    const users = mongoose.connection.db.collection('user');
-    const [items, totalCount] = await Promise.all([
-      users.find({}, { projection: userProjection })
-        .sort({ createdAt: -1, _id: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .toArray(),
-      users.countDocuments({}),
-    ]);
+export function createUserRepository({
+  getCollection = () => mongoose.connection.db.collection('user'),
+} = {}) {
+  async function findById(id) {
+    return getCollection().findOne(getUserIdFilter(id), { projection: userProjection });
+  }
 
-    return {
-      items,
-      pagination: buildPagination(totalCount, page, limit),
-    };
-  },
-};
+  return {
+    async list({ page, limit, search, role, status }) {
+      const filter = {
+        role: {
+          $in: role === 'customer'
+            ? customerRoles
+            : role === 'catering-manager'
+              ? managerRoles
+              : [...customerRoles, ...managerRoles],
+        },
+      };
+
+      if (search) {
+        const pattern = new RegExp(escapeRegex(search), 'i');
+        filter.$or = [{ name: pattern }, { email: pattern }];
+      }
+      if (status === 'active') filter.banned = { $ne: true };
+      if (status === 'inactive') filter.banned = true;
+
+      const users = getCollection();
+      const [items, totalCount] = await Promise.all([
+        users.find(filter, { projection: userProjection })
+          .sort({ createdAt: -1, _id: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray(),
+        users.countDocuments(filter),
+      ]);
+
+      return {
+        items,
+        pagination: buildPagination(totalCount, page, limit),
+      };
+    },
+
+    findById,
+
+    findAuthUserById(id) {
+      return getCollection().findOne(getUserIdFilter(id), {
+        projection: { _id: 1, id: 1, role: 1, banned: 1 },
+      });
+    },
+
+    async findCustomerIdsByName(name) {
+      const pattern = new RegExp(escapeRegex(name), 'i');
+      const customers = await getCollection().find({
+        role: { $in: customerRoles },
+        name: pattern,
+      }, {
+        projection: { _id: 1, id: 1 },
+      }).toArray();
+      return customers.map((customer) => String(customer.id ?? customer._id));
+    },
+
+    async updateRole(id, role, allowedCurrentRoles) {
+      const user = await findById(id);
+      if (!user) return null;
+
+      const result = await getCollection().updateOne({
+        _id: user._id,
+        role: { $in: allowedCurrentRoles, $eq: user.role },
+      }, {
+        $set: { role },
+      });
+      if (result.matchedCount === 0) return null;
+      return findById(id);
+    },
+
+    async setManagerActive(id, active) {
+      const user = await findById(id);
+      if (!user) return null;
+
+      const result = await getCollection().updateOne({
+        _id: user._id,
+        role: { $in: managerRoles, $eq: user.role },
+      }, active ? {
+        $set: { banned: false },
+        $unset: { banReason: '', banExpires: '' },
+      } : {
+        $set: {
+          banned: true,
+          banReason: 'Deactivated by administrator',
+        },
+        $unset: { banExpires: '' },
+      });
+      if (result.matchedCount === 0) return null;
+      return findById(id);
+    },
+  };
+}
+
+export default createUserRepository();

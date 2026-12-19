@@ -53,17 +53,28 @@ function authenticateRequest(authenticate, authorization) {
 test('booking JWT middleware validates Better Auth JWKS claims and attaches signed identity', async () => {
   await withJwksServer(async ({ authUrl, privateKey }) => {
     const token = await createToken(privateKey, authUrl);
-    const authenticate = createJwtAuthenticate({ authUrl });
+    const authenticate = createJwtAuthenticate({
+      authUrl,
+      async resolveUser(id) {
+        assert.equal(id, 'customer-1');
+        return { role: 'Catering Manager', banned: false };
+      },
+    });
     const { req, error } = await authenticateRequest(authenticate, `Bearer ${token}`);
 
     assert.equal(error, undefined);
-    assert.deepEqual(req.authUser, { id: 'customer-1', role: 'Customer' });
+    assert.deepEqual(req.authUser, { id: 'customer-1', role: 'Catering Manager' });
   });
 });
 
 test('booking JWT middleware rejects missing tokens and tokens with an untrusted issuer', async () => {
   await withJwksServer(async ({ authUrl, privateKey }) => {
-    const authenticate = createJwtAuthenticate({ authUrl });
+    const authenticate = createJwtAuthenticate({
+      authUrl,
+      async resolveUser() {
+        return { role: 'Admin', banned: false };
+      },
+    });
     const missing = await authenticateRequest(authenticate, undefined);
     assert.equal(missing.error.statusCode, 401);
     assert.equal(missing.error.code, 'UNAUTHENTICATED');
@@ -72,5 +83,36 @@ test('booking JWT middleware rejects missing tokens and tokens with an untrusted
     const invalid = await authenticateRequest(authenticate, `Bearer ${wrongIssuer}`);
     assert.equal(invalid.error.statusCode, 401);
     assert.equal(invalid.error.code, 'UNAUTHENTICATED');
+  });
+});
+
+test('booking JWT middleware rejects users that are missing or deactivated', async () => {
+  await withJwksServer(async ({ authUrl, privateKey }) => {
+    const token = await createToken(privateKey, authUrl);
+    for (const resolveUser of [
+      async () => null,
+      async () => ({ role: 'Catering Manager', banned: true }),
+    ]) {
+      const authenticate = createJwtAuthenticate({ authUrl, resolveUser });
+      const { error } = await authenticateRequest(authenticate, `Bearer ${token}`);
+      assert.equal(error.statusCode, 401);
+      assert.equal(error.code, 'UNAUTHENTICATED');
+    }
+  });
+});
+
+test('booking JWT middleware reports user-store outages separately from invalid tokens', async () => {
+  await withJwksServer(async ({ authUrl, privateKey }) => {
+    const token = await createToken(privateKey, authUrl);
+    const authenticate = createJwtAuthenticate({
+      authUrl,
+      async resolveUser() {
+        throw new Error('user store unavailable');
+      },
+    });
+    const { error } = await authenticateRequest(authenticate, `Bearer ${token}`);
+
+    assert.equal(error.statusCode, 503);
+    assert.equal(error.code, 'AUTHENTICATION_UNAVAILABLE');
   });
 });

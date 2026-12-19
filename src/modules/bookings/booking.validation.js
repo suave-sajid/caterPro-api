@@ -34,3 +34,27 @@ export const createBookingSchema = z.object({
 }).strict();
 
 export const bookingListQuerySchema = z.object(paginationFields).strict();
+
+export const adminBookingQuerySchema = z.object({
+  ...paginationFields,
+  managerId: z.string().trim().min(1).max(128).optional(),
+  eventDateFrom: z.string().datetime({ offset: true })
+    .refine(hasValidCalendarDate, 'Must be a valid calendar date.')
+    .transform((value) => new Date(value))
+    .optional(),
+  eventDateTo: z.string().datetime({ offset: true })
+    .refine(hasValidCalendarDate, 'Must be a valid calendar date.')
+    .transform((value) => new Date(value))
+    .optional(),
+  bookingStatus: z.enum(['pending', 'confirmed', 'rejected', 'completed', 'cancelled']).optional(),
+  paymentStatus: z.enum(['not_due', 'due', 'paid']).optional(),
+  customerName: z.string().trim().min(1).max(100).optional(),
+}).strict().refine(
+  ({ eventDateFrom, eventDateTo }) => !eventDateFrom
+    || !eventDateTo
+    || eventDateFrom <= eventDateTo,
+  {
+    path: ['eventDateTo'],
+    message: 'eventDateTo must be on or after eventDateFrom.',
+  },
+);

@@ -45,8 +45,13 @@ export function createBookingController(service = bookingService) {
     }),
 
     listAll: asyncHandler(async (req, res) => {
-      const bookings = await service.listAll(req.validatedQuery);
+      const bookings = await service.listAdmin(req.validatedQuery);
       res.status(200).json(success('All bookings retrieved.', bookings));
+    }),
+
+    getAdminById: asyncHandler(async (req, res) => {
+      const booking = await service.getAdminById(req.params.id);
+      res.status(200).json(success('Booking retrieved.', booking));
     }),
   };
 }

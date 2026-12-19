@@ -44,7 +44,8 @@ function createService() {
     'confirm',
     'reject',
     'complete',
-    'listAll',
+    'listAdmin',
+    'getAdminById',
   ].map((method) => [method, async (...args) => {
     calls.push([method, ...args]);
     return { method, args };
@@ -113,17 +114,31 @@ test('booking customer, manager, and admin routes invoke their scoped operations
       authenticate: authenticateAs({ id: 'admin-1', role: 'Admin' }),
     }),
     async (url) => {
-      const response = await fetch(`${url}/admin?page=2&limit=10`);
+      const response = await fetch(
+        `${url}/admin?page=2&limit=10&managerId=manager-1&eventDateFrom=2027-01-01T00%3A00%3A00.000Z&eventDateTo=2027-12-31T23%3A59%3A59.999Z&bookingStatus=completed&paymentStatus=due&customerName=Taylor`,
+      );
       assert.equal(response.status, 200);
       const body = await response.json();
-      assert.equal(body.data.method, 'listAll');
+      assert.equal(body.data.method, 'listAdmin');
+      const listCall = calls.find(([method]) => method === 'listAdmin');
+      assert.equal(listCall[1].managerId, 'manager-1');
+      assert.equal(listCall[1].bookingStatus, 'completed');
+      assert.equal(listCall[1].paymentStatus, 'due');
+      assert.equal(listCall[1].customerName, 'Taylor');
+      assert.ok(listCall[1].eventDateFrom instanceof Date);
+      const details = await fetch(`${url}/admin/${bookingId}`);
+      assert.equal(details.status, 200);
+      const invalidRange = await fetch(
+        `${url}/admin?eventDateFrom=2027-12-31T00%3A00%3A00.000Z&eventDateTo=2027-01-01T00%3A00%3A00.000Z`,
+      );
+      assert.equal(invalidRange.status, 400);
     },
   );
 
   assert.equal(calls.filter(([method]) => method === 'create')[0][2], 'customer-1');
   assert.equal(calls.filter(([method]) => method === 'listReceived')[0][2], 'manager-1');
   assert.equal(calls.filter(([method]) => method === 'confirm')[0][2], 'manager-1');
-  assert.equal(calls.filter(([method]) => method === 'listAll')[0][1].page, 2);
+  assert.equal(calls.filter(([method]) => method === 'listAdmin')[0][1].page, 2);
 });
 
 test('booking creation rejects client-supplied ownership, price, or status fields', async () => {

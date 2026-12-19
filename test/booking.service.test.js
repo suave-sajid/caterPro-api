@@ -55,6 +55,14 @@ function createHarness({
       calls.push(['listAll', query]);
       return { items: [], pagination: { currentPage: query.page } };
     },
+    async listAdmin(query, customerIds) {
+      calls.push(['listAdmin', query, customerIds]);
+      return { items: [], pagination: { currentPage: query.page } };
+    },
+    async findForAdmin(id) {
+      calls.push(['findForAdmin', id]);
+      return id === bookingId ? { ...booking } : null;
+    },
     async updateStatus(id, ownership, statuses, changes) {
       calls.push(['updateStatus', id, ownership, statuses, changes]);
       if (
@@ -223,4 +231,42 @@ test('managers and admins receive listings scoped to their authorization', async
     { page: 1, limit: 20 },
   ]);
   assert.deepEqual(calls.find(([name]) => name === 'listAll')[1], { page: 2, limit: 10 });
+});
+
+test('admin booking search resolves customer names and preserves all filters', async () => {
+  const { calls } = createHarness();
+  const service = createBookingService({
+    bookings: {
+      async listAdmin(filters, customerIds) {
+        calls.push(['listAdmin', filters, customerIds]);
+        return { items: [], pagination: { currentPage: filters.page } };
+      },
+    },
+    users: {
+      async findCustomerIdsByName(name) {
+        calls.push(['findCustomerIdsByName', name]);
+        return ['customer-1', 'customer-2'];
+      },
+    },
+  });
+  const query = {
+    page: 2,
+    limit: 10,
+    managerId: 'manager-1',
+    eventDateFrom: new Date('2027-01-01T00:00:00.000Z'),
+    eventDateTo: new Date('2027-12-31T23:59:59.999Z'),
+    bookingStatus: 'completed',
+    paymentStatus: 'due',
+    customerName: 'Taylor',
+  };
+
+  await service.listAdmin(query);
+  assert.deepEqual(calls.filter(([name]) => name === 'findCustomerIdsByName')[0], [
+    'findCustomerIdsByName',
+    'Taylor',
+  ]);
+  assert.deepEqual(calls.filter(([name]) => name === 'listAdmin')[0].slice(1), [
+    query,
+    ['customer-1', 'customer-2'],
+  ]);
 });

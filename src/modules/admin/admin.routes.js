@@ -1,0 +1,43 @@
+import express from 'express';
+import { createJwtAuthenticate, requireRole } from '../../middleware/authenticate.js';
+import validateRequest from '../../middleware/validateRequest.js';
+import adminController from './admin.controller.js';
+import {
+  awaitingPaymentQuerySchema,
+  transactionIdParamsSchema,
+  transactionListQuerySchema,
+} from './admin.validation.js';
+
+export function createAdminRouter({
+  controller = adminController,
+  authenticate = createJwtAuthenticate(),
+  authorize = requireRole,
+} = {}) {
+  const router = express.Router();
+  const adminOnly = [authenticate, authorize('admin')];
+
+  router.get('/dashboard', ...adminOnly, controller.dashboardSummary);
+  router.get('/analytics', ...adminOnly, controller.analytics);
+  router.get(
+    '/transactions/awaiting-payment',
+    ...adminOnly,
+    validateRequest(awaitingPaymentQuerySchema, 'query'),
+    controller.listAwaitingPayment,
+  );
+  router.get(
+    '/transactions',
+    ...adminOnly,
+    validateRequest(transactionListQuerySchema, 'query'),
+    controller.listTransactions,
+  );
+  router.get(
+    '/transactions/:id',
+    ...adminOnly,
+    validateRequest(transactionIdParamsSchema, 'params'),
+    controller.getTransaction,
+  );
+
+  return router;
+}
+
+export default createAdminRouter();

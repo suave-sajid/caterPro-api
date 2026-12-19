@@ -24,6 +24,11 @@ export function createPackageController(service = packageService) {
       res.status(200).json(success('Packages retrieved.', result));
     }),
 
+    listAll: asyncHandler(async (req, res) => {
+      const result = await service.listAll(req.validatedQuery);
+      res.status(200).json(success('All packages retrieved.', result));
+    }),
+
     update: asyncHandler(async (req, res) => {
       const cateringPackage = await service.update(
         req.params.id,
@@ -35,6 +40,24 @@ export function createPackageController(service = packageService) {
 
     archive: asyncHandler(async (req, res) => {
       const cateringPackage = await service.archive(req.params.id, req.authUser.id);
+      res.status(200).json(success('Package archived.', cateringPackage));
+    }),
+
+    adminUpdate: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.adminUpdate(req.params.id, req.body);
+      res.status(200).json(success('Package updated.', cateringPackage));
+    }),
+
+    updateVisibility: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.adminUpdate(
+        req.params.id,
+        { status: req.body.status },
+      );
+      res.status(200).json(success('Package visibility updated.', cateringPackage));
+    }),
+
+    adminArchive: asyncHandler(async (req, res) => {
+      const cateringPackage = await service.adminArchive(req.params.id);
       res.status(200).json(success('Package archived.', cateringPackage));
     }),
 

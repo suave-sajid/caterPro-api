@@ -90,3 +90,9 @@ export const managerPackageQuerySchema = z.object({
     message: 'maxPrice must be greater than or equal to minPrice.',
   },
 );
+
+export const adminPackageQuerySchema = managerPackageQuerySchema;
+
+export const packageVisibilitySchema = z.object({
+  status: z.enum(['draft', 'published']),
+}).strict();

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Category from '../src/modules/categories/category.model.js';
 import Booking from '../src/modules/bookings/booking.model.js';
+import { buildAdminFilter } from '../src/modules/bookings/booking.repository.js';
 import CateringPackage from '../src/modules/packages/package.model.js';
 import {
   buildPagination,
@@ -40,6 +41,24 @@ test('booking model requires ownership, event details, prices, and status timest
   ]);
   assert.deepEqual(schema.path('paymentStatus').enumValues, ['not_due', 'due', 'paid']);
   assert.equal(schema.options.timestamps, true);
+});
+
+test('admin booking filter combines manager, date, status, and customer-name matches', () => {
+  const eventDateFrom = new Date('2027-01-01T00:00:00.000Z');
+  const eventDateTo = new Date('2027-12-31T23:59:59.999Z');
+  assert.deepEqual(buildAdminFilter({
+    managerId: 'manager-1',
+    eventDateFrom,
+    eventDateTo,
+    bookingStatus: 'completed',
+    paymentStatus: 'due',
+  }, ['customer-1']), {
+    managerId: 'manager-1',
+    eventDate: { $gte: eventDateFrom, $lte: eventDateTo },
+    bookingStatus: 'completed',
+    paymentStatus: 'due',
+    customerId: { $in: ['customer-1'] },
+  });
 });
 
 test('public package query combines active category, price, and escaped prefix search', () => {

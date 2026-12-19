@@ -111,9 +111,25 @@ export default {
     ).lean();
   },
 
+  adminUpdateById(id, changes) {
+    return CateringPackage.findOneAndUpdate(
+      { _id: id, status: { $ne: 'archived' } },
+      { $set: changes },
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
   archiveById(id, managerId) {
     return CateringPackage.findOneAndUpdate(
       { _id: id, managerId },
+      { $set: { status: 'archived' } },
+      { new: true, runValidators: true },
+    ).lean();
+  },
+
+  adminArchiveById(id) {
+    return CateringPackage.findOneAndUpdate(
+      { _id: id },
       { $set: { status: 'archived' } },
       { new: true, runValidators: true },
     ).lean();

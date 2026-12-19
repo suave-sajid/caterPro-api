@@ -5,6 +5,7 @@ import bookingController from './booking.controller.js';
 import {
   bookingIdParamsSchema,
   bookingListQuerySchema,
+  adminBookingQuerySchema,
   createBookingSchema,
 } from './booking.validation.js';
 
@@ -40,8 +41,15 @@ export function createBookingRouter({
     '/admin',
     authenticate,
     authorize('admin'),
-    validateRequest(bookingListQuerySchema, 'query'),
+    validateRequest(adminBookingQuerySchema, 'query'),
     controller.listAll,
+  );
+  router.get(
+    '/admin/:id',
+    authenticate,
+    authorize('admin'),
+    validateRequest(bookingIdParamsSchema, 'params'),
+    controller.getAdminById,
   );
   router.get(
     '/:id',

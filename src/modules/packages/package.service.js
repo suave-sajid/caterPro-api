@@ -25,6 +25,19 @@ export function createPackageService({
     }
   }
 
+  async function prepareUpdate(current, input) {
+    const changes = { ...input };
+    if (changes.name) {
+      changes.normalizedName = normalizeName(changes.name);
+    }
+    if (changes.categoryId) {
+      await requireActiveCategory(changes.categoryId);
+    } else if (changes.status === 'published') {
+      await requireActiveCategory(String(current.categoryId));
+    }
+    return changes;
+  }
+
   return {
     async create(input, managerId) {
       await requireActiveCategory(input.categoryId);
@@ -51,6 +64,10 @@ export function createPackageService({
       return packages.listAll({ ...query, managerId });
     },
 
+    listAll(query) {
+      return packages.listAll(query);
+    },
+
     async update(id, input, managerId) {
       const current = await packages.findById(id);
       if (!current || current.managerId !== managerId) throw notFound();
@@ -58,19 +75,33 @@ export function createPackageService({
         throw new AppError('Archived packages cannot be updated.', 409, 'PACKAGE_ARCHIVED');
       }
 
-      const changes = { ...input };
-      if (changes.name) {
-        changes.normalizedName = normalizeName(changes.name);
-      }
-      if (changes.categoryId) {
-        await requireActiveCategory(changes.categoryId);
-      } else if (changes.status === 'published') {
-        await requireActiveCategory(String(current.categoryId));
-      }
-
+      const changes = await prepareUpdate(current, input);
       const updated = await packages.updateById(id, managerId, changes);
       if (!updated) throw notFound();
       return updated;
+    },
+
+    async adminUpdate(id, input) {
+      const current = await packages.findById(id);
+      if (!current) throw notFound();
+      if (current.status === 'archived') {
+        throw new AppError('Archived packages cannot be updated.', 409, 'PACKAGE_ARCHIVED');
+      }
+
+      const changes = await prepareUpdate(current, input);
+      const updated = await packages.adminUpdateById(id, changes);
+      if (!updated) throw notFound();
+      return updated;
+    },
+
+    async adminArchive(id) {
+      const current = await packages.findById(id);
+      if (!current) throw notFound();
+      if (current.status === 'archived') return current;
+
+      const archived = await packages.adminArchiveById(id);
+      if (!archived) throw notFound();
+      return archived;
     },
 
     async archive(id, managerId) {

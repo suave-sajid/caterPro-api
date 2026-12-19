@@ -106,6 +106,22 @@ test('package writes are manager-only and assign packages to the authenticated o
       calls.push(['listMine', { ...query, managerId }]);
       return pagination(query);
     },
+    async listAll(query) {
+      calls.push(['listAll', query]);
+      return pagination(query);
+    },
+    async adminUpdate(id, input) {
+      calls.push(['adminUpdate', id, input]);
+      return { _id: id, ...input };
+    },
+    async updateVisibility(id, status) {
+      calls.push(['updateVisibility', id, status]);
+      return { _id: id, status };
+    },
+    async adminArchive(id) {
+      calls.push(['adminArchive', id]);
+      return { _id: id, status: 'archived' };
+    },
     async update(id, input) {
       return { _id: id, ...input, managerId: 'manager-1' };
     },
@@ -131,6 +147,7 @@ test('package writes are manager-only and assign packages to the authenticated o
         id: 'manager-1',
         role: 'Catering Manager',
       }),
+      authenticateAdmin: authenticateAs({ id: 'admin-1', role: 'Admin' }),
     }),
     async (url) => {
       const body = {
@@ -175,6 +192,39 @@ test('package writes are manager-only and assign packages to the authenticated o
       });
       assert.equal(response.status, 200);
       assert.equal((await response.json()).data.name, 'Publicly Updated Buffet');
+
+      response = await fetch(`${url}/admin?page=2&limit=5&status=archived`);
+      assert.equal(response.status, 200);
+      assert.equal(calls.find(([operation]) => operation === 'listAll')[1].status, 'archived');
+
+      response = await fetch(`${url}/admin/64b64c0f9f1f1f1f1f1f2222`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Admin Reviewed Buffet' }),
+      });
+      assert.equal(response.status, 200);
+      response = await fetch(`${url}/admin/64b64c0f9f1f1f1f1f1f2222/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'draft' }),
+      });
+      assert.equal(response.status, 200);
+      response = await fetch(`${url}/admin/64b64c0f9f1f1f1f1f1f2222`, {
+        method: 'DELETE',
+      });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).data.status, 'archived');
+    },
+  );
+
+  await requestWithRouter(
+    '/api/v1/packages',
+    createPackageRouter({
+      authenticateAdmin: authenticateAs({ id: 'manager-1', role: 'Catering Manager' }),
+    }),
+    async (url) => {
+      const response = await fetch(`${url}/admin`);
+      assert.equal(response.status, 403);
     },
   );
 });
