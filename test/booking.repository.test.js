@@ -9,8 +9,12 @@ import {
   buildAdminTransactionFilter,
   buildAdminTransactionListPipeline,
   buildCustomerBookingCountPipeline,
+  buildCustomerBookingDetailsPipeline,
+  buildCustomerBookingFilter,
   buildCustomerBookingHistoryPipeline,
+  buildCustomerBookingListPipeline,
   buildCustomerDashboardPipeline,
+  buildUpcomingCustomerBookingsPipeline,
   buildManagerBookingDetailsPipeline,
   buildManagerBookingFilter,
   buildManagerBookingListPipeline,
@@ -308,14 +312,121 @@ test('customer booking history is paginated, scoped, and resolves package names'
   });
 });
 
+test('customer booking filters and list pipelines preserve customer ownership and sort safely', () => {
+  const filters = {
+    page: 2,
+    limit: 5,
+    bookingStatus: 'confirmed',
+    paymentStatus: 'due',
+    eventDateFrom: new Date('2027-01-01T00:00:00.000Z'),
+    eventDateTo: new Date('2027-12-31T23:59:59.999Z'),
+    sort: 'event_date_asc',
+  };
+  assert.deepEqual(buildCustomerBookingFilter('customer-1', filters), {
+    customerId: 'customer-1',
+    bookingStatus: 'confirmed',
+    paymentStatus: 'due',
+    eventDate: {
+      $gte: filters.eventDateFrom,
+      $lte: filters.eventDateTo,
+    },
+  });
+
+  const pipeline = buildCustomerBookingListPipeline('customer-1', filters, 'packages');
+  assert.deepEqual(pipeline.slice(0, 4), [
+    { $match: buildCustomerBookingFilter('customer-1', filters) },
+    { $sort: { eventDate: 1, _id: 1 } },
+    { $skip: 5 },
+    { $limit: 5 },
+  ]);
+  assert.equal(pipeline.some((stage) => stage.$lookup?.from === 'packages'), true);
+
+  const details = buildCustomerBookingDetailsPipeline(bookingId, 'customer-1', 'packages');
+  assert.deepEqual(details[0].$match, {
+    _id: new mongoose.Types.ObjectId(bookingId),
+    customerId: 'customer-1',
+  });
+  assert.equal(details[1].$lookup.from, 'packages');
+});
+
+test('upcoming customer bookings include only future pending or confirmed bookings', () => {
+  const now = new Date('2027-05-01T00:00:00.000Z');
+  const pipeline = buildUpcomingCustomerBookingsPipeline(
+    'customer-1',
+    { limit: 3, now },
+    'packages',
+  );
+  assert.deepEqual(pipeline.slice(0, 3), [
+    {
+      $match: {
+        customerId: 'customer-1',
+        bookingStatus: { $in: ['pending', 'confirmed'] },
+        eventDate: { $gt: now },
+      },
+    },
+    { $sort: { eventDate: 1, _id: 1 } },
+    { $limit: 3 },
+  ]);
+  assert.equal(pipeline[3].$lookup.from, 'packages');
+});
+
+test('customer booking list scopes filters, pagination, and package lookup', async () => {
+  const filters = {
+    page: 2,
+    limit: 3,
+    bookingStatus: 'confirmed',
+    paymentStatus: 'due',
+    sort: 'event_date_asc',
+  };
+  const items = [{ id: bookingId, package: { name: 'Buffet' } }];
+  const calls = [];
+  const repository = createBookingRepository({
+    bookingModel: {
+      async aggregate(pipeline) {
+        calls.push(['aggregate', pipeline]);
+        return items;
+      },
+      async countDocuments(filter) {
+        calls.push(['countDocuments', filter]);
+        return 7;
+      },
+    },
+    packages: { collection: { name: 'packages' } },
+  });
+
+  assert.deepEqual(await repository.listForCustomer('customer-1', filters), {
+    items,
+    pagination: {
+      totalCount: 7,
+      currentPage: 2,
+      totalPages: 3,
+      pageSize: 3,
+    },
+  });
+  assert.deepEqual(calls, [
+    ['aggregate', buildCustomerBookingListPipeline('customer-1', filters, 'packages')],
+    ['countDocuments', buildCustomerBookingFilter('customer-1', filters)],
+  ]);
+});
+
 test('customer dashboard aggregation is scoped and computes the required totals', async () => {
   let pipeline;
+  const now = new Date('2027-05-01T00:00:00.000Z');
+  const collections = {
+    packages: { collection: { name: 'packages' } },
+    payments: { collection: { name: 'payments' } },
+  };
   const expected = {
     totalBookings: 4,
+    pendingBookingRequests: 1,
     pendingRequests: 1,
     confirmedBookings: 1,
+    completedBookings: 2,
     completedEvents: 2,
+    cancelledBookings: 0,
     totalAmountPaid: 1250,
+    outstandingPaymentAmount: 400,
+    upcomingBookings: [],
     recentBookings: [],
   };
   const repository = createBookingRepository({
@@ -325,39 +436,85 @@ test('customer dashboard aggregation is scoped and computes the required totals'
         return [{
           summary: [{
             totalBookings: 4,
-            pendingRequests: 1,
+            pendingBookingRequests: 1,
             confirmedBookings: 1,
-            completedEvents: 2,
+            completedBookings: 2,
+            cancelledBookings: 0,
             totalAmountPaid: 1250,
+            outstandingPaymentAmount: 400,
           }],
           recentBookings: [],
+          upcomingBookings: [],
         }];
       },
     },
+    ...collections,
   });
 
-  assert.deepEqual(await repository.dashboardForCustomer('customer-1'), expected);
-  assert.deepEqual(pipeline, buildCustomerDashboardPipeline('customer-1'));
+  assert.deepEqual(await repository.dashboardForCustomer('customer-1', now), expected);
+  assert.deepEqual(pipeline, buildCustomerDashboardPipeline('customer-1', {
+    paymentCollectionName: 'payments',
+    packageCollectionName: 'packages',
+    now,
+  }));
   assert.deepEqual(pipeline[0], { $match: { customerId: 'customer-1' } });
-  assert.deepEqual(pipeline[1].$facet.recentBookings, [
+  const facets = pipeline[1].$facet;
+  assert.equal(facets.summary[0].$lookup.from, 'payments');
+  assert.deepEqual(facets.recentBookings.slice(0, 2), [
     { $sort: { createdAt: -1, _id: -1 } },
     { $limit: 5 },
   ]);
-  assert.equal(pipeline[1].$facet.summary[0].$group.totalAmountPaid.$sum.$cond[0].$eq[1], 'paid');
+  assert.equal(
+    facets.summary[0].$lookup.pipeline[0].$match.$expr.$and[3].$eq[1],
+    'paid',
+  );
+  assert.equal(facets.summary[2].$group.totalAmountPaid.$sum, '$verifiedPaidAmount');
 });
 
-test('customer dashboard returns zero counts and no recent bookings when empty', async () => {
+test('customer dashboard returns zero counts and empty booking lists when empty', async () => {
   const repository = createBookingRepository({
     bookingModel: { async aggregate() { return [{}]; } },
   });
 
   assert.deepEqual(await repository.dashboardForCustomer('customer-1'), {
     totalBookings: 0,
+    pendingBookingRequests: 0,
     pendingRequests: 0,
     confirmedBookings: 0,
+    completedBookings: 0,
     completedEvents: 0,
+    cancelledBookings: 0,
     totalAmountPaid: 0,
+    outstandingPaymentAmount: 0,
+    upcomingBookings: [],
     recentBookings: [],
+  });
+});
+
+test('customer cancellation update is atomic, owner-scoped, unpaid, and future-only', async () => {
+  const currentTime = new Date('2027-05-01T00:00:00.000Z');
+  let actualFilter;
+  const repository = createBookingRepository({
+    bookingModel: {
+      findOneAndUpdate(filter, update, options) {
+        actualFilter = filter;
+        assert.deepEqual(update, { $set: { bookingStatus: 'cancelled' } });
+        assert.deepEqual(options, { new: true, runValidators: true });
+        return { lean: async () => ({ _id: bookingId, bookingStatus: 'cancelled' }) };
+      },
+    },
+  });
+
+  assert.equal(
+    (await repository.cancelForCustomer(bookingId, 'customer-1', currentTime)).bookingStatus,
+    'cancelled',
+  );
+  assert.deepEqual(actualFilter, {
+    _id: bookingId,
+    customerId: 'customer-1',
+    bookingStatus: { $in: ['pending', 'confirmed'] },
+    paymentStatus: { $ne: 'paid' },
+    eventDate: { $gt: currentTime },
   });
 });
 

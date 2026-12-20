@@ -165,6 +165,10 @@ Admin package listing supports the package filters and pagination documented abo
 | GET | `/bookings/mine` | Customer | Lists the current customer's bookings |
 | GET | `/bookings/:id` | Owning Customer | Gets one of the customer's bookings |
 | PATCH | `/bookings/:id/cancel` | Owning Customer | Cancels a pending or confirmed booking before its event date |
+| GET | `/customer/bookings` | Customer | Lists customer bookings with filters, sorting, and pagination |
+| GET | `/customer/bookings/upcoming` | Customer | Lists upcoming pending or confirmed bookings |
+| GET | `/customer/bookings/:id` | Owning Customer | Gets booking details with package information |
+| PATCH | `/customer/bookings/:id/cancel` | Owning Customer | Cancels an eligible unpaid booking |
 | GET | `/bookings/received` | Catering Manager | Lists bookings assigned to the current manager |
 | GET | `/bookings/received/:id` | Owning Catering Manager | Gets a booking request and its package menu |
 | PATCH | `/bookings/:id/confirm` | Owning Catering Manager | Confirms a pending booking |
@@ -180,13 +184,60 @@ Booking creation accepts `packageId`, `eventDate` (ISO 8601 timestamp with timez
 
 Booking statuses are `pending`, `confirmed`, `rejected`, `completed`, and `cancelled`. Managers can confirm or reject only pending bookings. Confirming initializes `eventStatus` to `confirmed`; event progress then follows `confirmed` → `preparation` → `in_progress` → `completed`, with each update restricted to the next state. Completion sets the booking status to `completed` and payment status to `due`, making the customer eligible to pay. Managers cannot set payment status to `paid`. Customers can cancel pending or confirmed bookings only before the event date.
 
-Booking lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`) and return `items` with pagination metadata. Manager event listing supports `search` (customer name, package name, or event location), `eventStatus` (`confirmed`, `preparation`, `in_progress`, or `completed`), and inclusive `eventDateFrom`/`eventDateTo` calendar dates (`YYYY-MM-DD`). Managers can only access bookings and events assigned to their authenticated user ID; customer detail and cancellation operations are scoped to the requesting customer.
+Customer booking lists accept `page` (default `1`), `limit` (default `20`, maximum `100`), `bookingStatus`, `paymentStatus`, inclusive `eventDateFrom`/`eventDateTo` calendar dates (`YYYY-MM-DD`), and `sort` (`created_desc`, `created_asc`, `event_date_asc`, or `event_date_desc`; default `created_desc`). Results include package summary, event date and location, guest count, total amount, booking/payment status, creation date, and pagination metadata. `/customer/bookings/upcoming` accepts `limit` (default `5`, maximum `20`) and returns future pending or confirmed bookings ordered by event date. The legacy `/bookings/mine` list uses the same filters. Customer detail and cancellation operations are scoped to the requesting customer. Cancellation is limited to pending or confirmed bookings before the event date and is rejected for paid bookings; the update checks ownership, status, date, and payment state atomically.
+
+The same customer booking dashboard routes are also available under the existing plural prefix `/customers` for compatibility with the established customer route convention.
+
+Example:
+
+```http
+GET /api/v1/customer/bookings?bookingStatus=confirmed&paymentStatus=due&eventDateFrom=2027-01-01&sort=event_date_asc&page=1&limit=10
+Authorization: Bearer <Better Auth JWT>
+```
+
+```json
+{
+  "success": true,
+  "message": "Bookings retrieved.",
+  "data": {
+    "items": [
+      {
+        "id": "64b64c0f9f1f1f1f1f1f2222",
+        "packageId": "64b64c0f9f1f1f1f1f1f1111",
+        "package": {
+          "id": "64b64c0f9f1f1f1f1f1f1111",
+          "name": "Garden Buffet",
+          "description": "A balanced menu for celebrations and business events.",
+          "images": [],
+          "pricePerPerson": 42.5,
+          "minimumGuestCount": 15
+        },
+        "eventDate": "2027-06-10T10:00:00.000Z",
+        "eventLocation": "Community Hall",
+        "guestCount": 20,
+        "totalPrice": 850,
+        "bookingStatus": "confirmed",
+        "paymentStatus": "due",
+        "createdAt": "2027-01-01T10:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "totalCount": 1,
+      "currentPage": 1,
+      "totalPages": 1,
+      "pageSize": 10
+    }
+  },
+  "error": null
+}
+```
 
 The admin booking list additionally supports `managerId`, `eventDateFrom`, `eventDateTo`, `bookingStatus`, `paymentStatus`, and `customerName`. Date bounds are inclusive ISO 8601 timestamps with timezone; `customerName` searches customer accounts. Pagination remains capped at 100.
 
 ## Manager payments and revenue
 
 All manager payment routes require a Catering Manager JWT. The manager identity is read from the verified token; clients cannot provide a manager ID.
+These manager routes are read-only; payment status can be changed to `paid` only by the verified Stripe webhook.
 
 | Method | Path | Behavior |
 |---|---|---|
@@ -197,7 +248,43 @@ All manager payment routes require a Catering Manager JWT. The manager identity 
 
 Payment history accepts `page` (default `1`), `limit` (default `20`, maximum `100`), `status` (`pending`, `paid`, `failed`, `cancelled`, or `refunded`), `search` (customer name, payment ID, booking ID, or transaction ID), and inclusive `paymentDateFrom`/`paymentDateTo` calendar dates (`YYYY-MM-DD`). Amounts are returned in BDT; payment records store integer paisa internally. `transactionId` is the Stripe PaymentIntent ID recorded from a verified payment webhook. `paymentMethod` is `null` when the processor's actual method has not been recorded; the API does not infer a method from checkout configuration.
 
-The summary counts `paid` Payment records only when their related booking is completed and belongs to the authenticated manager. Pending counts and outstanding totals include completed bookings with `paymentStatus: "due"` and no verified paid Payment record. The pending list's `eventName` uses the selected package name because bookings do not store a separate event name. Empty results return zero-valued summary fields and empty paginated item arrays.
+The summary counts `paid` Payment records only when their related booking is completed and belongs to the authenticated manager. Revenue is summed from the verified Payment amount (stored in paisa), not from the booking's price or payment-status flag. `monthlyRevenue` groups verified payments by payment month (UTC), covering the current month and the preceding 11 months with zero-filled months. Pending counts and outstanding totals include completed bookings with `paymentStatus: "due"` and no verified paid Payment record. The pending list's `eventName` uses the selected package name because bookings do not store a separate event name. Empty results return zero-valued summary fields and empty paginated item arrays.
+
+The summary response includes `totalReceivedRevenue`, `totalSuccessfulPayments`, `totalPendingPayments`, `totalOutstandingAmount`, `currency`, and `monthlyRevenue`:
+
+```http
+GET /api/v1/manager/payments/summary
+Authorization: Bearer <Better Auth JWT>
+```
+
+```json
+{
+  "success": true,
+  "message": "Manager payment summary retrieved.",
+  "data": {
+    "totalReceivedRevenue": 123.45,
+    "totalSuccessfulPayments": 2,
+    "totalPendingPayments": 1,
+    "totalOutstandingAmount": 450,
+    "monthlyRevenue": [
+      { "month": "2025-04", "revenue": 0 },
+      { "month": "2025-05", "revenue": 0 },
+      { "month": "2025-06", "revenue": 0 },
+      { "month": "2025-07", "revenue": 0 },
+      { "month": "2025-08", "revenue": 0 },
+      { "month": "2025-09", "revenue": 0 },
+      { "month": "2025-10", "revenue": 0 },
+      { "month": "2025-11", "revenue": 0 },
+      { "month": "2025-12", "revenue": 0 },
+      { "month": "2026-01", "revenue": 0 },
+      { "month": "2026-02", "revenue": 0 },
+      { "month": "2026-03", "revenue": 123.45 }
+    ],
+    "currency": "BDT"
+  },
+  "error": null
+}
+```
 
 Example:
 
@@ -289,7 +376,7 @@ These admin transaction records remain read-only booking summaries and do not ye
 
 ## Customer payments
 
-All customer payment endpoints require a Customer JWT. The customer ID comes from the verified token. The existing plural customer route convention is used:
+All customer payment endpoints require a Customer JWT. The customer ID comes from the verified token. Existing payment history and details use the plural customer route convention:
 
 | Method | Path | Behavior |
 |---|---|---|
@@ -323,7 +410,7 @@ Content-Type: application/json
 }
 ```
 
-Payment history uses the same standard response envelope with `data.items` and `data.pagination`. Each item includes `paymentId`, `bookingId`, `amount`, `currency`, `paymentMethod`, `transactionId`, `paymentStatus`, `paymentDate`, and a safe booking summary. The booking status endpoint includes `paymentStatus`, `eligibleForPayment`, and the latest payment attempt, if one exists. A verified paid Payment record takes precedence if a booking status update is temporarily delayed.
+Payment history uses the same standard response envelope with `data.items` and `data.pagination`. Each item includes `paymentId`, `bookingId`, `amount`, `currency`, `paymentMethod`, `transactionId`, `paymentStatus`, `paymentDate`, and a safe booking summary. The booking status endpoint includes `paymentStatus`, `eligibleForPayment`, and the latest payment attempt, if one exists. A verified paid Payment record takes precedence if a booking status update is temporarily delayed. Outstanding bookings can be retrieved through `GET /customer/bookings?paymentStatus=due`; this reuses booking records and does not create another payment implementation.
 
 ### Payment lifecycle and Stripe webhook
 
@@ -342,13 +429,13 @@ Copy `.env.example` to `.env` and set:
 | `STRIPE_CHECKOUT_SUCCESS_URL` | Checkout redirect configuration | `http://localhost:3000/payment/success?session_id={CHECKOUT_SESSION_ID}` |
 | `STRIPE_CHECKOUT_CANCEL_URL` | Checkout redirect configuration | `http://localhost:3000/payment/cancel` |
 
-Use Stripe test-mode keys only in local development. With the API running on port `3001`, forward signed test events with the Stripe CLI:
+Use Stripe test-mode keys only in local development. Run the API on the port configured by `PORT` (the example is `3001`), then forward signed test events to that same port with the Stripe CLI:
 
 ```sh
 stripe listen --forward-to localhost:3001/api/payments/webhook
 ```
 
-Set `STRIPE_WEBHOOK_SECRET` to the signing secret printed by `stripe listen`. Use Stripe's test card `4242 4242 4242 4242` with a future expiry and any CVC to complete a test Checkout. Never place secret keys in frontend code or commit them to the repository. The legacy `POST /api/payments/checkout` alias remains available for compatibility.
+Set the backend's `STRIPE_WEBHOOK_SECRET` to the signing secret printed by the currently running `stripe listen` process, then restart the API so it loads that value. Stripe CLI generates a listener signing secret for each new `stripe listen` session; if it does not match the backend value, the API rejects deliveries with `400 INVALID_STRIPE_SIGNATURE` and leaves payment status unchanged. Use Stripe's test card `4242 4242 4242 4242` with a future expiry and any CVC to complete a test Checkout. Never place secret keys in frontend code or commit them to the repository. The legacy `POST /api/payments/checkout` alias remains available for compatibility.
 
 ## Customer dashboard and profile
 
@@ -356,12 +443,42 @@ All routes in this section require a Customer JWT. Customer IDs are taken from t
 
 | Method | Path | Behavior |
 |---|---|---|
-| GET | `/customers/dashboard` | Returns booking totals, paid amount, and the five most recent bookings |
+| GET | `/customer/dashboard/overview` | Returns booking statistics, verified paid/outstanding amounts, and recent/upcoming bookings |
+| GET | `/customers/dashboard/overview` | Plural-prefix alias for the customer dashboard overview |
+| GET | `/customers/dashboard` | Legacy dashboard response with the expanded overview fields |
 | GET | `/customers/profile` | Gets the authenticated customer's profile |
 | PATCH | `/customers/profile` | Updates the customer's name, phone number, and/or address |
 | PATCH | `/customers/profile/image` | Updates or clears the customer's profile image |
 
-The dashboard uses a MongoDB aggregation scoped to the current customer. `totalAmountPaid` includes only bookings with `paymentStatus: "paid"`. Profile changes cannot update email, role, account status, or other protected Better Auth fields. Profile images accept HTTP(S) URLs or PNG/JPEG/WebP base64 data URLs; `null` clears the image. Phone number and address are customer profile fields stored alongside the Better Auth user record.
+The overview uses a MongoDB aggregation scoped to the current customer and returns `totalBookings`, `pendingBookingRequests`, `confirmedBookings`, `completedBookings`, `cancelledBookings`, `totalAmountPaid`, `outstandingPaymentAmount`, `upcomingBookings`, and `recentBookings`. Paid revenue is summed from `Payment` records with `status: "paid"` only; outstanding amounts include completed bookings due for payment without a paid record. Each booking preview includes a safe package summary. Empty dashboards return zero statistics and empty lists. The legacy field aliases `pendingRequests` and `completedEvents` are also returned for existing dashboard clients.
+
+Example:
+
+```http
+GET /api/v1/customer/dashboard/overview
+Authorization: Bearer <Better Auth JWT>
+```
+
+```json
+{
+  "success": true,
+  "message": "Customer dashboard overview retrieved.",
+  "data": {
+    "totalBookings": 4,
+    "pendingBookingRequests": 1,
+    "confirmedBookings": 1,
+    "completedBookings": 2,
+    "cancelledBookings": 0,
+    "totalAmountPaid": 1250,
+    "outstandingPaymentAmount": 400,
+    "upcomingBookings": [],
+    "recentBookings": []
+  },
+  "error": null
+}
+```
+
+Profile changes cannot update email, role, account status, or other protected Better Auth fields. Profile images accept HTTP(S) URLs or PNG/JPEG/WebP base64 data URLs; `null` clears the image. Phone number and address are customer profile fields stored alongside the Better Auth user record.
 
 ## Customer notifications
 

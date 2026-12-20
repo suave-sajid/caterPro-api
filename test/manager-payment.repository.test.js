@@ -52,13 +52,34 @@ test('manager payment history pipeline scopes records and supports filters and p
 test('revenue pipelines include only paid payments and eligible unpaid completed bookings', () => {
   const paidPipeline = buildManagerPaymentSummaryPipeline(managerId, {
     bookingCollectionName: 'bookings',
+    now: new Date('2026-03-15T12:00:00.000Z'),
   });
   assert.deepEqual(paidPipeline[0], {
     $match: { managerId, status: 'paid' },
   });
-  assert.deepEqual(paidPipeline[3], {
+  assert.deepEqual(paidPipeline.find((stage) => stage.$match?.['booking.bookingStatus']), {
     $match: { 'booking.bookingStatus': 'completed' },
   });
+  const paymentFacets = paidPipeline.find((stage) => stage.$facet).$facet;
+  assert.deepEqual(paymentFacets.summary[0].$group, {
+    _id: null,
+    totalReceivedPaisa: { $sum: '$amount' },
+    totalSuccessfulPayments: { $sum: 1 },
+  });
+  assert.deepEqual(paymentFacets.monthlyRevenue[0].$match, {
+    paymentDate: {
+      $gte: new Date('2025-04-01T00:00:00.000Z'),
+      $lt: new Date('2026-04-01T00:00:00.000Z'),
+    },
+  });
+  assert.equal(
+    paymentFacets.monthlyRevenue[1].$group._id.$dateToString.date,
+    '$paymentDate',
+  );
+  assert.equal(
+    paymentFacets.monthlyRevenue[1].$group.revenuePaisa.$sum,
+    '$amount',
+  );
 
   const pendingPipeline = buildManagerPendingPaymentSummaryPipeline(managerId, {
     paymentCollectionName: 'payments',
@@ -118,14 +139,18 @@ test('pending payment and details pipelines keep booking and package ownership s
   assert.equal(detailsPipeline[0].$match._id.toString(), '64b64c0f9f1f1f1f1f1f2222');
 });
 
-test('manager payment repository returns amounts in BDT and empty pagination safely', async () => {
+test('manager payment repository returns BDT amounts, zero-filled monthly revenue, and pagination', async () => {
+  const now = new Date('2026-03-15T12:00:00.000Z');
   const payments = {
     collection: { name: 'payments' },
     async aggregate(pipeline) {
-      if (pipeline[0].$match.status === 'paid') {
+      if (pipeline.some((stage) => stage.$facet?.summary)) {
         return [{
-          totalReceivedPaisa: 12345,
-          totalSuccessfulPayments: 2,
+          summary: [{
+            totalReceivedPaisa: 12345,
+            totalSuccessfulPayments: 2,
+          }],
+          monthlyRevenue: [{ month: '2026-03', revenuePaisa: 12345 }],
         }];
       }
       return [{
@@ -158,11 +183,21 @@ test('manager payment repository returns amounts in BDT and empty pagination saf
     packages,
   });
 
-  assert.deepEqual(await repository.summary(managerId), {
+  const summary = await repository.summary(managerId, now);
+  assert.deepEqual(summary, {
     totalReceivedRevenue: 123.45,
     totalSuccessfulPayments: 2,
     totalPendingPayments: 3,
     totalOutstandingAmount: 450,
+    monthlyRevenue: Array.from({ length: 12 }, (_, index) => {
+      const month = new Date(Date.UTC(2025, 3 + index, 1))
+        .toISOString()
+        .slice(0, 7);
+      return {
+        month,
+        revenue: month === '2026-03' ? 123.45 : 0,
+      };
+    }),
     currency: 'BDT',
   });
   assert.deepEqual(await repository.listPayments(managerId, { page: 2, limit: 5 }), {

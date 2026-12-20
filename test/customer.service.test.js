@@ -58,11 +58,13 @@ test('customer profile reads and updates return only customer-owned editable pro
   await service.updateProfile('customer-1', { name: 'Taylor Example' });
   await service.updateProfileImage('customer-1', null);
   await service.getDashboard('customer-1');
+  await service.getDashboardOverview('customer-1');
 
   assert.deepEqual(calls, [
     ['find', 'customer-1'],
     ['update', 'customer-1', { name: 'Taylor Example' }],
     ['update', 'customer-1', { image: null }],
+    ['dashboard', 'customer-1'],
     ['dashboard', 'customer-1'],
   ]);
 });

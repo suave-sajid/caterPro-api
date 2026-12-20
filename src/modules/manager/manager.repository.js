@@ -1,30 +1,6 @@
 import Booking from '../bookings/booking.model.js';
 import CateringPackage from '../packages/package.model.js';
-
-function getOverviewMonthRange(now) {
-  const currentMonth = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    1,
-  ));
-  const monthKeys = Array.from({ length: 12 }, (_, index) => (
-    new Date(Date.UTC(
-      currentMonth.getUTCFullYear(),
-      currentMonth.getUTCMonth() - 11 + index,
-      1,
-    )).toISOString().slice(0, 7)
-  ));
-
-  return {
-    monthKeys,
-    startDate: new Date(`${monthKeys[0]}-01T00:00:00.000Z`),
-    endDate: new Date(Date.UTC(
-      currentMonth.getUTCFullYear(),
-      currentMonth.getUTCMonth() + 1,
-      1,
-    )),
-  };
-}
+import managerPaymentRepository from './manager-payment.repository.js';
 
 function userLookupStage(userCollectionName) {
   return {
@@ -90,18 +66,6 @@ export function buildManagerOverviewPipeline(
     throw new TypeError('A manager ID is required to build the overview pipeline.');
   }
 
-  const { startDate, endDate } = getOverviewMonthRange(now);
-  const verifiedPaymentMatch = {
-    bookingStatus: 'completed',
-    paymentStatus: 'paid',
-  };
-  const completedAndPaid = {
-    $and: [
-      { $eq: ['$bookingStatus', 'completed'] },
-      { $eq: ['$paymentStatus', 'paid'] },
-    ],
-  };
-
   return [
     { $match: { managerId } },
     {
@@ -121,51 +85,9 @@ export function buildManagerOverviewPipeline(
                   $cond: [{ $eq: ['$bookingStatus', 'completed'] }, 1, 0],
                 },
               },
-              totalRevenueReceived: {
-                $sum: { $cond: [completedAndPaid, '$totalPrice', 0] },
-              },
-              successfulTransactions: {
-                $sum: { $cond: [completedAndPaid, 1, 0] },
-              },
-              completedEventsAwaitingPayment: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        { $eq: ['$bookingStatus', 'completed'] },
-                        { $eq: ['$paymentStatus', 'due'] },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
             },
           },
           { $project: { _id: 0 } },
-        ],
-        monthlyRevenue: [
-          {
-            $match: {
-              ...verifiedPaymentMatch,
-              eventDate: { $gte: startDate, $lt: endDate },
-            },
-          },
-          {
-            $group: {
-              _id: {
-                $dateToString: {
-                  format: '%Y-%m',
-                  date: '$eventDate',
-                  timezone: 'UTC',
-                },
-              },
-              revenue: { $sum: '$totalPrice' },
-            },
-          },
-          { $sort: { _id: 1 } },
-          { $project: { _id: 0, month: '$_id', revenue: 1 } },
         ],
         bookingStatusDistribution: [
           { $group: { _id: '$bookingStatus', count: { $sum: 1 } } },
@@ -245,37 +167,31 @@ export function buildManagerOverviewPipeline(
 export function createManagerRepository({
   bookings = Booking,
   packages = CateringPackage,
+  payments = managerPaymentRepository,
 } = {}) {
   return {
     async overview(managerId, now = new Date()) {
-      const { monthKeys } = getOverviewMonthRange(now);
       const pipeline = buildManagerOverviewPipeline(managerId, {
         now,
         packageCollectionName: packages.collection.name,
       });
-      const [bookingResults, totalCateringPackages] = await Promise.all([
+      const [bookingResults, totalCateringPackages, paymentSummary] = await Promise.all([
         bookings.aggregate(pipeline),
         packages.countDocuments({ managerId }),
+        payments.summary(managerId, now),
       ]);
       const result = bookingResults[0] ?? {};
       const summary = result.summary?.[0] ?? {};
-      const revenueByMonth = new Map(
-        (result.monthlyRevenue ?? []).map(({ month, revenue }) => [month, revenue]),
-      );
 
       return {
         totalCateringPackages,
         totalBookingRequests: summary.totalBookingRequests ?? 0,
         confirmedBookings: summary.confirmedBookings ?? 0,
         completedEvents: summary.completedEvents ?? 0,
-        totalRevenueReceived: summary.totalRevenueReceived ?? 0,
-        successfulTransactions: summary.successfulTransactions ?? 0,
-        completedEventsAwaitingPayment:
-          summary.completedEventsAwaitingPayment ?? 0,
-        monthlyRevenue: monthKeys.map((month) => ({
-          month,
-          revenue: revenueByMonth.get(month) ?? 0,
-        })),
+        totalRevenueReceived: paymentSummary.totalReceivedRevenue,
+        successfulTransactions: paymentSummary.totalSuccessfulPayments,
+        completedEventsAwaitingPayment: paymentSummary.totalPendingPayments,
+        monthlyRevenue: paymentSummary.monthlyRevenue,
         bookingStatusDistribution: result.bookingStatusDistribution ?? [],
         mostPopularPackages: result.mostPopularPackages ?? [],
         recentBookingRequests: result.recentBookingRequests ?? [],

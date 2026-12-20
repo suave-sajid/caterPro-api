@@ -15,6 +15,8 @@ function createHarness({
   customerPaymentList = { items: [], pagination: { totalCount: 0 } },
   retrievedSessions = {},
   stripeCreate = async () => null,
+  successUrl = 'https://caterpro.example/payment/success',
+  cancelUrl = 'https://caterpro.example/payment/cancel',
 } = {}) {
   const calls = [];
   const booking = {
@@ -187,6 +189,20 @@ test('checkout rejects bookings not owned by the customer or not completed', asy
     notEligible.service.createCheckoutSession(bookingId, 'customer-1'),
     (error) => error.statusCode === 409 && error.code === 'BOOKING_PAYMENT_NOT_DUE',
   );
+});
+
+test('checkout rejects missing redirect URLs before creating a Stripe session', async () => {
+  const harness = createHarness({ successUrl: null, cancelUrl: null });
+
+  await assert.rejects(
+    harness.service.createCheckoutSession(bookingId, 'customer-1'),
+    (error) => (
+      error.statusCode === 503
+      && error.code === 'STRIPE_NOT_CONFIGURED'
+      && error.message === 'Stripe Checkout redirect URLs are not configured.'
+    ),
+  );
+  assert.equal(harness.stripeSessionCreations, 0);
 });
 
 test('checkout rejects previously paid bookings and invalid database amounts', async () => {

@@ -86,6 +86,13 @@ test('manager payment endpoints use authenticated identity and validate query an
       'manager-1',
     ]);
 
+    const manualUpdateResponse = await fetch(`${url}/payments/${paymentId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'paid' }),
+    });
+    assert.equal(manualUpdateResponse.status, 404);
+
     assert.equal((await fetch(`${url}/payments?managerId=manager-2`)).status, 400);
     assert.equal((await fetch(`${url}/payments/not-an-id`)).status, 400);
     assert.equal((await fetch(

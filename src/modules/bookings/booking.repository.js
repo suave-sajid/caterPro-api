@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Booking from './booking.model.js';
 import CateringPackage from '../packages/package.model.js';
+import Payment from '../payments/payment.model.js';
 
 function buildPagination(totalCount, page, limit) {
   return {
@@ -643,29 +644,211 @@ export function buildAdminTransactionDetailsPipeline(id, options) {
   ];
 }
 
-export function buildCustomerDashboardPipeline(customerId) {
+export function buildCustomerBookingFilter(customerId, filters = {}) {
+  const filter = { customerId };
+  if (Array.isArray(filters.bookingStatuses)) {
+    filter.bookingStatus = { $in: filters.bookingStatuses };
+  } else if (filters.bookingStatus) {
+    filter.bookingStatus = filters.bookingStatus;
+  }
+  if (filters.paymentStatus) filter.paymentStatus = filters.paymentStatus;
+
+  if (filters.eventDateFrom || filters.eventDateTo || filters.eventDateAfter) {
+    filter.eventDate = {};
+    if (filters.eventDateFrom) filter.eventDate.$gte = filters.eventDateFrom;
+    if (filters.eventDateTo) filter.eventDate.$lte = filters.eventDateTo;
+    if (filters.eventDateAfter) filter.eventDate.$gt = filters.eventDateAfter;
+  }
+  return filter;
+}
+
+function customerBookingSort(sort = 'created_desc') {
+  const sorts = {
+    created_desc: { createdAt: -1, _id: -1 },
+    created_asc: { createdAt: 1, _id: 1 },
+    event_date_asc: { eventDate: 1, _id: 1 },
+    event_date_desc: { eventDate: -1, _id: -1 },
+  };
+  return sorts[sort] ?? sorts.created_desc;
+}
+
+function customerBookingRelationsPipeline(packageCollectionName) {
+  return [
+    {
+      $lookup: {
+        from: packageCollectionName,
+        localField: 'packageId',
+        foreignField: '_id',
+        as: 'packageRecord',
+      },
+    },
+    { $unwind: { path: '$packageRecord', preserveNullAndEmptyArrays: true } },
+    {
+      $project: {
+        _id: 0,
+        id: { $toString: '$_id' },
+        packageId: { $toString: '$packageId' },
+        package: {
+          id: {
+            $ifNull: [
+              { $toString: '$packageRecord._id' },
+              { $toString: '$packageId' },
+            ],
+          },
+          name: { $ifNull: ['$packageRecord.name', 'Removed package'] },
+          description: { $ifNull: ['$packageRecord.description', null] },
+          images: { $ifNull: ['$packageRecord.images', []] },
+          pricePerPerson: { $ifNull: ['$packageRecord.pricePerPerson', null] },
+          minimumGuestCount: { $ifNull: ['$packageRecord.minimumGuestCount', null] },
+        },
+        eventDate: 1,
+        eventLocation: 1,
+        guestCount: 1,
+        totalPrice: 1,
+        specialRequests: { $ifNull: ['$specialRequests', ''] },
+        bookingStatus: 1,
+        eventStatus: 1,
+        paymentStatus: 1,
+        createdAt: { $ifNull: ['$createdAt', null] },
+        updatedAt: 1,
+      },
+    },
+  ];
+}
+
+export function buildCustomerBookingListPipeline(
+  customerId,
+  filters,
+  packageCollectionName = CateringPackage.collection.name,
+) {
+  return [
+    { $match: buildCustomerBookingFilter(customerId, filters) },
+    { $sort: customerBookingSort(filters.sort) },
+    { $skip: (filters.page - 1) * filters.limit },
+    { $limit: filters.limit },
+    ...customerBookingRelationsPipeline(packageCollectionName),
+  ];
+}
+
+export function buildCustomerBookingDetailsPipeline(
+  id,
+  customerId,
+  packageCollectionName = CateringPackage.collection.name,
+) {
+  return [
+    {
+      $match: {
+        _id: new mongoose.Types.ObjectId(id),
+        customerId,
+      },
+    },
+    ...customerBookingRelationsPipeline(packageCollectionName),
+  ];
+}
+
+export function buildUpcomingCustomerBookingsPipeline(
+  customerId,
+  { limit = 5, now = new Date() } = {},
+  packageCollectionName = CateringPackage.collection.name,
+) {
+  return [
+    {
+      $match: buildCustomerBookingFilter(customerId, {
+        bookingStatuses: ['pending', 'confirmed'],
+        eventDateAfter: now,
+      }),
+    },
+    { $sort: { eventDate: 1, _id: 1 } },
+    { $limit: limit },
+    ...customerBookingRelationsPipeline(packageCollectionName),
+  ];
+}
+
+function verifiedCustomerPaymentLookup(paymentCollectionName) {
+  return {
+    $lookup: {
+      from: paymentCollectionName,
+      let: {
+        bookingId: '$_id',
+        customerId: '$customerId',
+        managerId: '$managerId',
+      },
+      pipeline: [
+        {
+          $match: {
+            $expr: {
+              $and: [
+                { $eq: ['$bookingId', '$$bookingId'] },
+                { $eq: ['$customerId', '$$customerId'] },
+                { $eq: ['$managerId', '$$managerId'] },
+                { $eq: ['$status', 'paid'] },
+              ],
+            },
+          },
+        },
+        { $project: { _id: 0, amount: 1 } },
+      ],
+      as: 'verifiedPayments',
+    },
+  };
+}
+
+export function buildCustomerDashboardPipeline(
+  customerId,
+  {
+    packageCollectionName = CateringPackage.collection.name,
+    paymentCollectionName = Payment.collection.name,
+    now = new Date(),
+  } = {},
+) {
   return [
     { $match: { customerId } },
     {
       $facet: {
         summary: [
+          verifiedCustomerPaymentLookup(paymentCollectionName),
+          {
+            $addFields: {
+              verifiedPaidAmount: {
+                $divide: [
+                  {
+                    $ifNull: [
+                      { $sum: '$verifiedPayments.amount' },
+                      0,
+                    ],
+                  },
+                  100,
+                ],
+              },
+            },
+          },
           {
             $group: {
               _id: null,
               totalBookings: { $sum: 1 },
-              pendingRequests: {
+              pendingBookingRequests: {
                 $sum: { $cond: [{ $eq: ['$bookingStatus', 'pending'] }, 1, 0] },
               },
               confirmedBookings: {
                 $sum: { $cond: [{ $eq: ['$bookingStatus', 'confirmed'] }, 1, 0] },
               },
-              completedEvents: {
+              completedBookings: {
                 $sum: { $cond: [{ $eq: ['$bookingStatus', 'completed'] }, 1, 0] },
               },
-              totalAmountPaid: {
+              cancelledBookings: {
+                $sum: { $cond: [{ $eq: ['$bookingStatus', 'cancelled'] }, 1, 0] },
+              },
+              totalAmountPaid: { $sum: '$verifiedPaidAmount' },
+              outstandingPaymentAmount: {
                 $sum: {
                   $cond: [
-                    { $eq: ['$paymentStatus', 'paid'] },
+                    {
+                      $and: [
+                        { $eq: ['$bookingStatus', 'completed'] },
+                        { $eq: ['$paymentStatus', 'due'] },
+                        { $eq: [{ $size: '$verifiedPayments' }, 0] },
+                      ],
+                    },
                     '$totalPrice',
                     0,
                   ],
@@ -678,6 +861,18 @@ export function buildCustomerDashboardPipeline(customerId) {
         recentBookings: [
           { $sort: { createdAt: -1, _id: -1 } },
           { $limit: 5 },
+          ...customerBookingRelationsPipeline(packageCollectionName),
+        ],
+        upcomingBookings: [
+          {
+            $match: buildCustomerBookingFilter(customerId, {
+              bookingStatuses: ['pending', 'confirmed'],
+              eventDateAfter: now,
+            }),
+          },
+          { $sort: { eventDate: 1, _id: 1 } },
+          { $limit: 5 },
+          ...customerBookingRelationsPipeline(packageCollectionName),
         ],
       },
     },
@@ -687,6 +882,7 @@ export function buildCustomerDashboardPipeline(customerId) {
 export function createBookingRepository({
   bookingModel = Booking,
   packages = CateringPackage,
+  payments = Payment,
 } = {}) {
   return {
     create(data) {
@@ -697,6 +893,17 @@ export function createBookingRepository({
       return bookingModel.findOne({ _id: id, customerId }).lean();
     },
 
+    async findCustomerDetails(id, customerId) {
+      const [booking] = await bookingModel.aggregate(
+        buildCustomerBookingDetailsPipeline(
+          id,
+          customerId,
+          packages.collection.name,
+        ),
+      );
+      return booking ?? null;
+    },
+
     findForManager(id, managerId) {
       return bookingModel.findOne({ _id: id, managerId }).lean();
     },
@@ -705,8 +912,32 @@ export function createBookingRepository({
       return bookingModel.findById(id).lean();
     },
 
-    listForCustomer(customerId, pagination) {
-      return findPage(bookingModel, { customerId }, pagination);
+    async listForCustomer(customerId, filters) {
+      const filter = buildCustomerBookingFilter(customerId, filters);
+      const [items, totalCount] = await Promise.all([
+        bookingModel.aggregate(
+          buildCustomerBookingListPipeline(
+            customerId,
+            filters,
+            packages.collection.name,
+          ),
+        ),
+        bookingModel.countDocuments(filter),
+      ]);
+      return {
+        items,
+        pagination: buildPagination(totalCount, filters.page, filters.limit),
+      };
+    },
+
+    listUpcomingForCustomer(customerId, options) {
+      return bookingModel.aggregate(
+        buildUpcomingCustomerBookingsPipeline(
+          customerId,
+          options,
+          packages.collection.name,
+        ),
+      );
     },
 
     countByCustomerIds(customerIds) {
@@ -733,18 +964,26 @@ export function createBookingRepository({
       };
     },
 
-    async dashboardForCustomer(customerId) {
+    async dashboardForCustomer(customerId, now = new Date()) {
       const [result = {}] = await bookingModel.aggregate(
-        buildCustomerDashboardPipeline(customerId),
-      );
-      return {
-        ...(result.summary?.[0] ?? {
-          totalBookings: 0,
-          pendingRequests: 0,
-          confirmedBookings: 0,
-          completedEvents: 0,
-          totalAmountPaid: 0,
+        buildCustomerDashboardPipeline(customerId, {
+          paymentCollectionName: payments.collection.name,
+          packageCollectionName: packages.collection.name,
+          now,
         }),
+      );
+      const summary = result.summary?.[0] ?? {};
+      return {
+        totalBookings: summary.totalBookings ?? 0,
+        pendingBookingRequests: summary.pendingBookingRequests ?? 0,
+        pendingRequests: summary.pendingBookingRequests ?? 0,
+        confirmedBookings: summary.confirmedBookings ?? 0,
+        completedBookings: summary.completedBookings ?? 0,
+        completedEvents: summary.completedBookings ?? 0,
+        cancelledBookings: summary.cancelledBookings ?? 0,
+        totalAmountPaid: summary.totalAmountPaid ?? 0,
+        outstandingPaymentAmount: summary.outstandingPaymentAmount ?? 0,
+        upcomingBookings: result.upcomingBookings ?? [],
         recentBookings: result.recentBookings ?? [],
       };
     },
@@ -897,6 +1136,21 @@ export function createBookingRepository({
         bookingStatus: { $in: currentStatuses },
       }, {
         $set: changes,
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+
+    cancelForCustomer(id, customerId, currentTime = new Date()) {
+      return bookingModel.findOneAndUpdate({
+        _id: id,
+        customerId,
+        bookingStatus: { $in: ['pending', 'confirmed'] },
+        paymentStatus: { $ne: 'paid' },
+        eventDate: { $gt: currentTime },
+      }, {
+        $set: { bookingStatus: 'cancelled' },
       }, {
         new: true,
         runValidators: true,

@@ -41,6 +41,12 @@ function createHarness({
         ? { ...booking }
         : null;
     },
+    async findCustomerDetails(id, customerId) {
+      calls.push(['findCustomerDetails', id, customerId]);
+      return id === bookingId && customerId === booking.customerId
+        ? { ...booking, package: { id: packageId, name: 'Buffet' } }
+        : null;
+    },
     async findForManager(id, managerId) {
       calls.push(['findForManager', id, managerId]);
       return id === bookingId && managerId === booking.managerId
@@ -50,6 +56,10 @@ function createHarness({
     async listForCustomer(customerId, query) {
       calls.push(['listForCustomer', customerId, query]);
       return { items: [], pagination: { currentPage: query.page } };
+    },
+    async listUpcomingForCustomer(customerId, query) {
+      calls.push(['listUpcomingForCustomer', customerId, query]);
+      return [];
     },
     async listForManager(managerId, query) {
       calls.push(['listForManager', managerId, query]);
@@ -118,6 +128,19 @@ function createHarness({
       ) return null;
 
       Object.assign(booking, changes);
+      return { ...booking };
+    },
+    async cancelForCustomer(id, customerId, currentTime) {
+      calls.push(['cancelForCustomer', id, customerId, currentTime]);
+      if (
+        id !== bookingId
+        || customerId !== booking.customerId
+        || !['pending', 'confirmed'].includes(booking.bookingStatus)
+        || booking.paymentStatus === 'paid'
+        || booking.eventDate <= currentTime
+      ) return null;
+
+      booking.bookingStatus = 'cancelled';
       return { ...booking };
     },
   };
@@ -228,18 +251,62 @@ test('customer reads and cancellations are scoped to their own eligible bookings
   const { service, calls } = createHarness();
   await service.listMine({ page: 2, limit: 5 }, 'customer-1');
   await service.getMineById(bookingId, 'customer-1');
+  await service.listUpcomingMine({ limit: 3 }, 'customer-1');
   await service.cancel(bookingId, 'customer-1');
 
   assert.deepEqual(
     calls.find(([name]) => name === 'listForCustomer').slice(1),
     ['customer-1', { page: 2, limit: 5 }],
   );
-  assert.equal(calls.find(([name]) => name === 'updateStatus')[2].customerId, 'customer-1');
-  assert.equal(calls.find(([name]) => name === 'updateStatus')[4].bookingStatus, 'cancelled');
+  assert.deepEqual(
+    calls.find(([name]) => name === 'findCustomerDetails').slice(1),
+    [bookingId, 'customer-1'],
+  );
+  assert.deepEqual(
+    calls.find(([name]) => name === 'listUpcomingForCustomer').slice(1),
+    ['customer-1', { limit: 3 }],
+  );
+  assert.equal(calls.find(([name]) => name === 'cancelForCustomer')[2], 'customer-1');
+  assert.equal(calls.find(([name]) => name === 'cancelForCustomer')[3] instanceof Date, true);
 
   await assert.rejects(
     service.getMineById(bookingId, 'customer-2'),
     (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
+  );
+});
+
+test('customers cannot cancel paid, completed, expired, or already-cancelled bookings', async () => {
+  const paid = createHarness({ bookingStatus: 'confirmed' });
+  paid.booking.paymentStatus = 'paid';
+  await assert.rejects(
+    paid.service.cancel(bookingId, 'customer-1'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+  assert.equal(paid.calls.some(([name]) => name === 'cancelForCustomer'), false);
+
+  for (const bookingStatus of ['completed', 'cancelled', 'rejected']) {
+    const invalid = createHarness({ bookingStatus });
+    await assert.rejects(
+      invalid.service.cancel(bookingId, 'customer-1'),
+      (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+    );
+    assert.equal(invalid.calls.some(([name]) => name === 'cancelForCustomer'), false);
+  }
+
+  const expired = createHarness({
+    eventDate: new Date(Date.now() - 1000),
+  });
+  await assert.rejects(
+    expired.service.cancel(bookingId, 'customer-1'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+  assert.equal(expired.calls.some(([name]) => name === 'cancelForCustomer'), false);
+
+  const repeated = createHarness();
+  await repeated.service.cancel(bookingId, 'customer-1');
+  await assert.rejects(
+    repeated.service.cancel(bookingId, 'customer-1'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
   );
 });
 

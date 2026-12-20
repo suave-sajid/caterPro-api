@@ -9,6 +9,31 @@ function assertManagerId(managerId) {
   }
 }
 
+function getRevenueMonthRange(now) {
+  const currentMonth = new Date(Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    1,
+  ));
+  const monthKeys = Array.from({ length: 12 }, (_, index) => (
+    new Date(Date.UTC(
+      currentMonth.getUTCFullYear(),
+      currentMonth.getUTCMonth() - 11 + index,
+      1,
+    )).toISOString().slice(0, 7)
+  ));
+
+  return {
+    monthKeys,
+    startDate: new Date(`${monthKeys[0]}-01T00:00:00.000Z`),
+    endDate: new Date(Date.UTC(
+      currentMonth.getUTCFullYear(),
+      currentMonth.getUTCMonth() + 1,
+      1,
+    )),
+  };
+}
+
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -199,21 +224,65 @@ export function buildManagerPaymentListPipeline(
 
 export function buildManagerPaymentSummaryPipeline(
   managerId,
-  { bookingCollectionName = Booking.collection.name } = {},
+  {
+    bookingCollectionName = Booking.collection.name,
+    now = new Date(),
+  } = {},
 ) {
   assertManagerId(managerId);
+  const { startDate, endDate } = getRevenueMonthRange(now);
   return [
     { $match: { managerId, status: 'paid' } },
     ...paymentBookingLookupStage(managerId, bookingCollectionName),
     { $match: { 'booking.bookingStatus': 'completed' } },
     {
-      $group: {
-        _id: null,
-        totalReceivedPaisa: { $sum: '$amount' },
-        totalSuccessfulPayments: { $sum: 1 },
+      $addFields: {
+        paymentDate: { $ifNull: ['$paidAt', '$createdAt'] },
       },
     },
-    { $project: { _id: 0, totalReceivedPaisa: 1, totalSuccessfulPayments: 1 } },
+    {
+      $facet: {
+        summary: [
+          {
+            $group: {
+              _id: null,
+              totalReceivedPaisa: { $sum: '$amount' },
+              totalSuccessfulPayments: { $sum: 1 },
+            },
+          },
+          {
+            $project: {
+              _id: 0,
+              totalReceivedPaisa: 1,
+              totalSuccessfulPayments: 1,
+            },
+          },
+        ],
+        monthlyRevenue: [
+          { $match: { paymentDate: { $gte: startDate, $lt: endDate } } },
+          {
+            $group: {
+              _id: {
+                $dateToString: {
+                  format: '%Y-%m',
+                  date: '$paymentDate',
+                  timezone: 'UTC',
+                },
+              },
+              revenuePaisa: { $sum: '$amount' },
+            },
+          },
+          { $sort: { _id: 1 } },
+          {
+            $project: {
+              _id: 0,
+              month: '$_id',
+              revenuePaisa: 1,
+            },
+          },
+        ],
+      },
+    },
   ];
 }
 
@@ -425,11 +494,13 @@ export function createManagerPaymentRepository({
       };
     },
 
-    async summary(managerId) {
+    async summary(managerId, now = new Date()) {
+      const { monthKeys } = getRevenueMonthRange(now);
       const [paymentResults, pendingResults] = await Promise.all([
         payments.aggregate(
           buildManagerPaymentSummaryPipeline(managerId, {
             bookingCollectionName: bookings.collection.name,
+            now,
           }),
         ),
         bookings.aggregate(
@@ -438,14 +509,24 @@ export function createManagerPaymentRepository({
           }),
         ),
       ]);
-      const paid = paymentResults[0] ?? {};
+      const paymentSummary = paymentResults[0] ?? {};
+      const paid = paymentSummary.summary?.[0] ?? {};
       const pending = pendingResults[0] ?? {};
+      const monthlyRevenueByMonth = new Map(
+        (paymentSummary.monthlyRevenue ?? []).map(
+          ({ month, revenuePaisa }) => [month, revenuePaisa],
+        ),
+      );
 
       return {
         totalReceivedRevenue: toBdtAmount(paid.totalReceivedPaisa),
         totalSuccessfulPayments: paid.totalSuccessfulPayments ?? 0,
         totalPendingPayments: pending.totalPendingPayments ?? 0,
         totalOutstandingAmount: toBdtAmount(pending.totalOutstandingPaisa),
+        monthlyRevenue: monthKeys.map((month) => ({
+          month,
+          revenue: toBdtAmount(monthlyRevenueByMonth.get(month)),
+        })),
         currency: 'BDT',
       };
     },

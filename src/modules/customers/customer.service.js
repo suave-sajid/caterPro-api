@@ -28,6 +28,10 @@ export function createCustomerService({
       return bookings.dashboardForCustomer(customerId);
     },
 
+    getDashboardOverview(customerId) {
+      return bookings.dashboardForCustomer(customerId);
+    },
+
     async getProfile(customerId) {
       const user = await users.findCustomerProfileById(customerId);
       if (!user) throw customerNotFound();

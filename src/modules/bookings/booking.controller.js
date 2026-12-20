@@ -14,6 +14,14 @@ export function createBookingController(service = bookingService) {
       res.status(200).json(success('Bookings retrieved.', bookings));
     }),
 
+    listUpcomingMine: asyncHandler(async (req, res) => {
+      const bookings = await service.listUpcomingMine(
+        req.validatedQuery,
+        req.authUser.id,
+      );
+      res.status(200).json(success('Upcoming bookings retrieved.', bookings));
+    }),
+
     getMineById: asyncHandler(async (req, res) => {
       const booking = await service.getMineById(req.params.id, req.authUser.id);
       res.status(200).json(success('Booking retrieved.', booking));

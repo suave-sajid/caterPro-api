@@ -52,6 +52,9 @@ test('booking model requires ownership, event details, prices, and status timest
   ]);
   assert.deepEqual(schema.path('paymentStatus').enumValues, ['not_due', 'due', 'paid']);
   assert.equal(schema.options.timestamps, true);
+  assert.ok(schema.indexes().some(([keys]) => (
+    keys.customerId === 1 && keys.eventDate === 1
+  )));
 });
 
 test('payment model validates paisa amounts and declares payment indexes', async () => {

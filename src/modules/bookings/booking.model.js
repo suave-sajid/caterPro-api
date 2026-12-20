@@ -64,6 +64,7 @@ const bookingSchema = new mongoose.Schema({
 });
 
 bookingSchema.index({ customerId: 1, createdAt: -1 });
+bookingSchema.index({ customerId: 1, eventDate: 1 });
 bookingSchema.index({ managerId: 1, createdAt: -1 });
 
 export default mongoose.models.Booking

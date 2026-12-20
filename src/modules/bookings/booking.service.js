@@ -149,8 +149,12 @@ export function createBookingService({
       return bookings.listForCustomer(customerId, query);
     },
 
+    listUpcomingMine(query, customerId) {
+      return bookings.listUpcomingForCustomer(customerId, query);
+    },
+
     async getMineById(id, customerId) {
-      const booking = await bookings.findForCustomer(id, customerId);
+      const booking = await bookings.findCustomerDetails(id, customerId);
       if (!booking) throw notFound();
       return booking;
     },
@@ -160,16 +164,16 @@ export function createBookingService({
       if (!booking) throw notFound();
       if (
         !cancellableStatuses.includes(booking.bookingStatus)
+        || booking.paymentStatus === 'paid'
         || new Date(booking.eventDate).getTime() <= Date.now()
       ) {
         throw invalidTransition();
       }
 
-      const cancelled = await bookings.updateStatus(
+      const cancelled = await bookings.cancelForCustomer(
         id,
-        { customerId },
-        cancellableStatuses,
-        { bookingStatus: 'cancelled' },
+        customerId,
+        new Date(),
       );
       if (!cancelled) throw invalidTransition();
       return cancelled;

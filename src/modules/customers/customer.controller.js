@@ -9,6 +9,11 @@ export function createCustomerController(service = customerService) {
       res.status(200).json(success('Customer dashboard retrieved.', dashboard));
     }),
 
+    getDashboardOverview: asyncHandler(async (req, res) => {
+      const dashboard = await service.getDashboardOverview(req.authUser.id);
+      res.status(200).json(success('Customer dashboard overview retrieved.', dashboard));
+    }),
+
     getProfile: asyncHandler(async (req, res) => {
       const profile = await service.getProfile(req.authUser.id);
       res.status(200).json(success('Customer profile retrieved.', profile));

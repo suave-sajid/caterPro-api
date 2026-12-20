@@ -15,56 +15,21 @@ test('manager overview pipeline scopes every analytic to its authenticated owner
   const facets = pipeline[1].$facet;
 
   assert.deepEqual(pipeline[0], { $match: { managerId: 'manager-1' } });
-  assert.deepEqual(facets.monthlyRevenue[0].$match, {
-    bookingStatus: 'completed',
-    paymentStatus: 'paid',
-    eventDate: {
-      $gte: new Date('2025-04-01T00:00:00.000Z'),
-      $lt: new Date('2026-04-01T00:00:00.000Z'),
+  assert.deepEqual(facets.summary[0].$group, {
+    _id: null,
+    totalBookingRequests: { $sum: 1 },
+    confirmedBookings: {
+      $sum: {
+        $cond: [{ $eq: ['$bookingStatus', 'confirmed'] }, 1, 0],
+      },
+    },
+    completedEvents: {
+      $sum: {
+        $cond: [{ $eq: ['$bookingStatus', 'completed'] }, 1, 0],
+      },
     },
   });
-  assert.deepEqual(facets.summary[0].$group.totalRevenueReceived, {
-    $sum: {
-      $cond: [
-        {
-          $and: [
-            { $eq: ['$bookingStatus', 'completed'] },
-            { $eq: ['$paymentStatus', 'paid'] },
-          ],
-        },
-        '$totalPrice',
-        0,
-      ],
-    },
-  });
-  assert.deepEqual(facets.summary[0].$group.successfulTransactions, {
-    $sum: {
-      $cond: [
-        {
-          $and: [
-            { $eq: ['$bookingStatus', 'completed'] },
-            { $eq: ['$paymentStatus', 'paid'] },
-          ],
-        },
-        1,
-        0,
-      ],
-    },
-  });
-  assert.deepEqual(facets.summary[0].$group.completedEventsAwaitingPayment, {
-    $sum: {
-      $cond: [
-        {
-          $and: [
-            { $eq: ['$bookingStatus', 'completed'] },
-            { $eq: ['$paymentStatus', 'due'] },
-          ],
-        },
-        1,
-        0,
-      ],
-    },
-  });
+  assert.equal(facets.monthlyRevenue, undefined);
   assert.equal(facets.bookingStatusDistribution[0].$group._id, '$bookingStatus');
   assert.equal(facets.mostPopularPackages[3].$limit, 5);
   assert.deepEqual(facets.upcomingEvents[0], {
@@ -97,6 +62,15 @@ test('manager overview pipeline scopes every analytic to its authenticated owner
 test('manager overview returns scoped summary, zero-filled revenue, and activity lists', async () => {
   const requestedManagerId = 'manager-1';
   let pipeline;
+  const monthlyRevenue = Array.from({ length: 12 }, (_, index) => {
+    const month = new Date(Date.UTC(2025, 3 + index, 1))
+      .toISOString()
+      .slice(0, 7);
+    return {
+      month,
+      revenue: month === '2025-04' ? 12500 : month === '2026-03' ? 60000 : 0,
+    };
+  });
   const repository = createManagerRepository({
     bookings: {
       async aggregate(value) {
@@ -106,14 +80,7 @@ test('manager overview returns scoped summary, zero-filled revenue, and activity
             totalBookingRequests: 14,
             confirmedBookings: 6,
             completedEvents: 4,
-            totalRevenueReceived: 72500,
-            successfulTransactions: 3,
-            completedEventsAwaitingPayment: 1,
           }],
-          monthlyRevenue: [
-            { month: '2025-04', revenue: 12500 },
-            { month: '2026-03', revenue: 60000 },
-          ],
           bookingStatusDistribution: [{ status: 'pending', count: 8 }],
           mostPopularPackages: [{ packageId: 'package-1', bookingCount: 5 }],
           recentBookingRequests: [{ bookingId: 'booking-1' }],
@@ -126,6 +93,18 @@ test('manager overview returns scoped summary, zero-filled revenue, and activity
       async countDocuments(filter) {
         assert.deepEqual(filter, { managerId: requestedManagerId });
         return 9;
+      },
+    },
+    payments: {
+      async summary(managerId, requestedNow) {
+        assert.equal(managerId, requestedManagerId);
+        assert.equal(requestedNow, now);
+        return {
+          totalReceivedRevenue: 72500,
+          totalSuccessfulPayments: 3,
+          totalPendingPayments: 1,
+          monthlyRevenue,
+        };
       },
     },
   });
@@ -141,15 +120,7 @@ test('manager overview returns scoped summary, zero-filled revenue, and activity
     totalRevenueReceived: 72500,
     successfulTransactions: 3,
     completedEventsAwaitingPayment: 1,
-    monthlyRevenue: Array.from({ length: 12 }, (_, index) => {
-      const month = new Date(Date.UTC(2025, 3 + index, 1))
-        .toISOString()
-        .slice(0, 7);
-      return {
-        month,
-        revenue: month === '2025-04' ? 12500 : month === '2026-03' ? 60000 : 0,
-      };
-    }),
+    monthlyRevenue,
     bookingStatusDistribution: [{ status: 'pending', count: 8 }],
     mostPopularPackages: [{ packageId: 'package-1', bookingCount: 5 }],
     recentBookingRequests: [{ bookingId: 'booking-1' }],
@@ -165,6 +136,21 @@ test('manager overview handles no bookings and no packages', async () => {
       async countDocuments(filter) {
         assert.deepEqual(filter, { managerId: 'manager-1' });
         return 0;
+      },
+    },
+    payments: {
+      async summary() {
+        return {
+          totalReceivedRevenue: 0,
+          totalSuccessfulPayments: 0,
+          totalPendingPayments: 0,
+          monthlyRevenue: Array.from({ length: 12 }, (_, index) => ({
+            month: new Date(Date.UTC(2025, 3 + index, 1))
+              .toISOString()
+              .slice(0, 7),
+            revenue: 0,
+          })),
+        };
       },
     },
   });
