@@ -15,6 +15,7 @@ import notificationRoutes from './modules/notifications/notification.routes.js';
 import managerRoutes from './modules/manager/manager.routes.js';
 import paymentRoutes from './modules/payments/payment.routes.js';
 import paymentWebhookRoutes from './modules/payments/payment.webhook.routes.js';
+import reviewRoutes from './modules/reviews/review.routes.js';
 
 const app = express();
 
@@ -36,6 +37,7 @@ app.use('/api/v1/customer', customerDashboardRoutes);
 app.use('/api/v1/customers', customerDashboardRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/manager', managerRoutes);
+app.use('/api/v1/reviews', reviewRoutes);
 app.use('/api/payments', paymentRoutes);
 
 app.use(notFound);

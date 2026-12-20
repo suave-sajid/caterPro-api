@@ -234,6 +234,36 @@ Authorization: Bearer <Better Auth JWT>
 
 The admin booking list additionally supports `managerId`, `eventDateFrom`, `eventDateTo`, `bookingStatus`, `paymentStatus`, and `customerName`. Date bounds are inclusive ISO 8601 timestamps with timezone; `customerName` searches customer accounts. Pagination remains capped at 100.
 
+## Customer reviews and testimonials
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| GET | `/reviews/featured` | Public | Returns up to eight visible reviews rated 4 or 5, ordered by rating and recency |
+| GET | `/reviews/mine` | Customer | Lists the authenticated customer's reviews with pagination |
+| GET | `/reviews/booking/:bookingId` | Owning Customer | Gets the authenticated customer's review for a booking, or `null` |
+| POST | `/reviews` | Customer | Creates one review for the customer's completed booking |
+| GET | `/reviews/:id` | Owning Customer | Gets one of the customer's reviews |
+| PATCH | `/reviews/:id` | Owning Customer | Updates the rating and/or comment |
+| DELETE | `/reviews/:id` | Owning Customer | Deletes one of the customer's reviews |
+| GET | `/reviews/admin` | Admin | Lists reviews for moderation, optionally filtered by `isHidden` |
+| PATCH | `/reviews/admin/:id/hide` | Admin | Hides a review from public testimonials |
+
+Review creation accepts `bookingId`, an integer `rating` from 1 to 5, and a trimmed `comment` from 3 to 2,000 characters. The API derives customer and manager ownership from authenticated identity and the booking. Only completed bookings can be reviewed, and a unique booking index prevents duplicate reviews. Review updates accept `rating` and/or `comment`; clients cannot change booking ownership or moderation state. Featured testimonials are live records from the review collection; hidden reviews and ratings below 4 are excluded.
+
+Example:
+
+```http
+POST /api/v1/reviews
+Authorization: Bearer <Better Auth JWT>
+Content-Type: application/json
+
+{
+  "bookingId": "64b64c0f9f1f1f1f1f1f2222",
+  "rating": 5,
+  "comment": "The menu and service made our event special."
+}
+```
+
 ## Manager payments and revenue
 
 All manager payment routes require a Catering Manager JWT. The manager identity is read from the verified token; clients cannot provide a manager ID.
