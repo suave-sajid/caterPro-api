@@ -338,6 +338,32 @@ Content-Type: application/json
 }
 ```
 
+## Manager business profile
+
+These endpoints require a Catering Manager JWT. The manager is resolved from the verified token; query parameters and request bodies cannot select another account.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/manager/profile` | Returns the authenticated manager's personal and business profile |
+| PATCH | `/manager/profile` | Updates allowed personal or business profile fields |
+
+`PATCH` accepts `name` and `image` for personal profile changes, and `businessName`, `businessDescription`, `businessContactNumber`, `businessAddress`, and `businessImage` for business changes. Email, role, account IDs, and unknown fields are read-only or rejected. Business name, contact number, and address must be provided together when updating business information. Image fields accept HTTP(S) URLs, the existing resized JPEG/PNG/WebP data URI format, or `null` to remove an image. Profile image data URIs should be resized before upload; the client image helper caps their length to stay within the API request limit.
+
+Example:
+
+```http
+PATCH /api/v1/manager/profile
+Authorization: Bearer <Better Auth JWT>
+Content-Type: application/json
+
+{
+  "businessName": "Taylor Catering",
+  "businessDescription": "Fresh catering for every occasion.",
+  "businessContactNumber": "+880 1712345678",
+  "businessAddress": "Dhaka"
+}
+```
+
 ## Admin platform management
 
 All routes in this section require an Admin JWT.

@@ -23,12 +23,39 @@ const customerProfileProjection = {
   updatedAt: 1,
 };
 
+const managerProfileProjection = {
+  _id: 1,
+  id: 1,
+  name: 1,
+  email: 1,
+  image: 1,
+  role: 1,
+  businessName: 1,
+  businessDescription: 1,
+  businessContactNumber: 1,
+  businessAddress: 1,
+  businessImage: 1,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+const editableManagerProfileFields = [
+  'name',
+  'image',
+  'businessName',
+  'businessDescription',
+  'businessContactNumber',
+  'businessAddress',
+  'businessImage',
+];
+
 export const customerRoles = ['Customer', 'customer'];
 export const managerRoles = [
   'Catering Manager',
   'catering manager',
   'catering-manager',
   'catering_manager',
+  'cateringmanager',
   'Manager',
   'manager',
 ];
@@ -67,6 +94,15 @@ export function createUserRepository({
       role: { $in: customerRoles },
     }, {
       projection: customerProfileProjection,
+    });
+  }
+
+  function findManagerProfileById(id) {
+    return getCollection().findOne({
+      ...getUserIdFilter(id),
+      role: { $in: managerRoles },
+    }, {
+      projection: managerProfileProjection,
     });
   }
 
@@ -109,6 +145,8 @@ export function createUserRepository({
 
     findCustomerProfileById,
 
+    findManagerProfileById,
+
     async updateCustomerProfile(id, changes) {
       const user = await findById(id);
       if (!user || !customerRoles.includes(user.role)) return null;
@@ -124,6 +162,30 @@ export function createUserRepository({
       });
       if (result.matchedCount === 0) return null;
       return findCustomerProfileById(id);
+    },
+
+    async updateManagerProfile(id, changes) {
+      const user = await findManagerProfileById(id);
+      if (!user) return null;
+
+      const profileChanges = Object.fromEntries(
+        editableManagerProfileFields
+          .filter((field) => Object.hasOwn(changes, field))
+          .map((field) => [field, changes[field]]),
+      );
+      if (Object.keys(profileChanges).length === 0) return null;
+
+      const result = await getCollection().updateOne({
+        _id: user._id,
+        role: { $in: managerRoles, $eq: user.role },
+      }, {
+        $set: {
+          ...profileChanges,
+          updatedAt: new Date(),
+        },
+      });
+      if (result.matchedCount === 0) return null;
+      return findManagerProfileById(id);
     },
 
     findAuthUserById(id) {

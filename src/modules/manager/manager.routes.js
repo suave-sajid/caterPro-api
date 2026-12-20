@@ -7,6 +7,7 @@ import {
   managerPendingPaymentQuerySchema,
 } from './manager-payment.validation.js';
 import validateRequest from '../../middleware/validateRequest.js';
+import { managerProfilePatchSchema } from './manager-profile.validation.js';
 
 export function createManagerRouter({
   controller = managerController,
@@ -20,6 +21,20 @@ export function createManagerRouter({
     authenticate,
     authorize('catering-manager'),
     controller.overview,
+  );
+
+  router.get(
+    '/profile',
+    authenticate,
+    authorize('catering-manager'),
+    controller.getProfile,
+  );
+  router.patch(
+    '/profile',
+    authenticate,
+    authorize('catering-manager'),
+    validateRequest(managerProfilePatchSchema),
+    controller.updateProfile,
   );
 
   router.get(

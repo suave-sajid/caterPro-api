@@ -9,6 +9,16 @@ export function createManagerController(service = managerService) {
       res.status(200).json(success('Manager overview retrieved.', overview));
     }),
 
+    getProfile: asyncHandler(async (req, res) => {
+      const profile = await service.getProfile(req.authUser.id);
+      res.status(200).json(success('Manager profile retrieved.', profile));
+    }),
+
+    updateProfile: asyncHandler(async (req, res) => {
+      const profile = await service.updateProfile(req.authUser.id, req.body);
+      res.status(200).json(success('Manager profile updated.', profile));
+    }),
+
     listPayments: asyncHandler(async (req, res) => {
       const payments = await service.listPayments(
         req.validatedQuery,

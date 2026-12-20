@@ -65,6 +65,7 @@ test('user repository searches, filters roles and status, and paginates safely',
     'catering manager',
     'catering-manager',
     'catering_manager',
+    'cateringmanager',
     'Manager',
     'manager',
   ]);
@@ -98,6 +99,7 @@ test('booking search resolves participant IDs by name or email without exposing 
     'catering manager',
     'catering-manager',
     'catering_manager',
+    'cateringmanager',
     'Manager',
     'manager',
   ]);
@@ -161,5 +163,71 @@ test('customer profile updates are scoped to customer roles and project only pro
   const update = calls.find(([name]) => name === 'updateOne');
   assert.deepEqual(update[1].role, { $in: ['Customer', 'customer'], $eq: 'Customer' });
   assert.equal(update[2].$set.name, 'Taylor Example');
+  assert.ok(update[2].$set.updatedAt instanceof Date);
+});
+
+test('manager profile updates are role-scoped and allow only personal and business fields', async () => {
+  const user = {
+    _id: 'manager-id',
+    id: 'manager-id',
+    role: 'Catering Manager',
+    name: 'Taylor',
+    email: 'taylor@example.com',
+  };
+  const { collection, calls } = createCollection({ matchedUser: user });
+  const repository = createUserRepository({ getCollection: () => collection });
+
+  await repository.updateManagerProfile('manager-id', {
+    name: 'Taylor Smith',
+    businessName: 'Taylor Catering',
+    email: 'changed@example.com',
+    role: 'Admin',
+    managerId: 'another-manager',
+  });
+
+  const lookups = calls.filter(([name]) => name === 'findOne');
+  assert.deepEqual(lookups[0][1].role.$in, [
+    'Catering Manager',
+    'catering manager',
+    'catering-manager',
+    'catering_manager',
+    'cateringmanager',
+    'Manager',
+    'manager',
+  ]);
+  assert.deepEqual(lookups[0][2].projection, {
+    _id: 1,
+    id: 1,
+    name: 1,
+    email: 1,
+    image: 1,
+    role: 1,
+    businessName: 1,
+    businessDescription: 1,
+    businessContactNumber: 1,
+    businessAddress: 1,
+    businessImage: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  const update = calls.find(([name]) => name === 'updateOne');
+  assert.deepEqual(update[1].role, {
+    $in: [
+      'Catering Manager',
+      'catering manager',
+      'catering-manager',
+      'catering_manager',
+      'cateringmanager',
+      'Manager',
+      'manager',
+    ],
+    $eq: 'Catering Manager',
+  });
+  assert.deepEqual(update[2].$set, {
+    name: 'Taylor Smith',
+    businessName: 'Taylor Catering',
+    updatedAt: update[2].$set.updatedAt,
+  });
   assert.ok(update[2].$set.updatedAt instanceof Date);
 });
