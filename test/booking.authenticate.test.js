@@ -29,7 +29,7 @@ async function withJwksServer(action) {
 }
 
 async function createToken(privateKey, authUrl, issuer = authUrl) {
-  return new SignJWT({ id: 'customer-1', role: 'Customer' })
+  return new SignJWT({})
     .setProtectedHeader({ alg: 'EdDSA', kid: 'caterpro-test-key' })
     .setSubject('customer-1')
     .setIssuer(issuer)

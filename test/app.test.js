@@ -30,6 +30,10 @@ test('main app mounts all API modules with CORS', async () => {
     assert.equal(admin.status, 401);
     assert.equal((await admin.json()).error.code, 'UNAUTHENTICATED');
 
+    const managerOverview = await fetch(`${baseUrl}/api/v1/manager/overview`);
+    assert.equal(managerOverview.status, 401);
+    assert.equal((await managerOverview.json()).error.code, 'UNAUTHENTICATED');
+
     const adminUsers = await fetch(`${baseUrl}/api/v1/users`);
     assert.equal(adminUsers.status, 401);
     assert.equal((await adminUsers.json()).error.code, 'UNAUTHENTICATED');
