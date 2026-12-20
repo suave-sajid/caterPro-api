@@ -34,10 +34,47 @@ test('config defaults CORS to the local frontend origin for credentialed request
   assert.deepEqual(config.corsOrigins, ['http://localhost:3000']);
 });
 
+test('config reads the optional Stripe secret key from the environment', () => {
+  const config = parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    STRIPE_SECRET_KEY: 'sk_test_example',
+  });
+
+  assert.equal(config.stripeSecretKey, 'sk_test_example');
+  assert.equal(parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+  }).stripeSecretKey, undefined);
+});
+
+test('config reads Stripe Checkout redirect URLs and rejects non-HTTP protocols', () => {
+  const config = parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    STRIPE_CHECKOUT_SUCCESS_URL: 'https://caterpro.example/payment/success',
+    STRIPE_CHECKOUT_CANCEL_URL: 'http://localhost:5173/payment/cancel',
+  });
+
+  assert.equal(
+    config.stripeCheckoutSuccessUrl,
+    'https://caterpro.example/payment/success',
+  );
+  assert.equal(
+    config.stripeCheckoutCancelUrl,
+    'http://localhost:5173/payment/cancel',
+  );
+  assert.throws(() => parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    STRIPE_CHECKOUT_SUCCESS_URL: 'javascript:alert(1)',
+  }), /STRIPE_CHECKOUT_SUCCESS_URL/);
+});
+
 test('config rejects missing MongoDB URI and invalid CORS origins', () => {
   assert.throws(() => parseConfig({}), /MONGODB_URI/);
   assert.throws(() => parseConfig({
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
     CORS_ORIGIN: 'https://caterpro.example/path',
   }), /CORS_ORIGIN/);
+  assert.throws(() => parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    STRIPE_SECRET_KEY: ' ',
+  }), /STRIPE_SECRET_KEY/);
 });

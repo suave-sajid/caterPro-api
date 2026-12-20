@@ -12,6 +12,7 @@ import adminRoutes from './modules/admin/admin.routes.js';
 import customerRoutes from './modules/customers/customer.routes.js';
 import notificationRoutes from './modules/notifications/notification.routes.js';
 import managerRoutes from './modules/manager/manager.routes.js';
+import paymentRoutes from './modules/payments/payment.routes.js';
 
 const app = express();
 
@@ -30,6 +31,7 @@ app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/customers', customerRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/manager', managerRoutes);
+app.use('/api/payments', paymentRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

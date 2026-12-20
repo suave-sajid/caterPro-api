@@ -50,6 +50,14 @@ test('main app mounts all API modules with CORS', async () => {
     assert.equal(notifications.status, 401);
     assert.equal((await notifications.json()).error.code, 'UNAUTHENTICATED');
 
+    const checkout = await fetch(`${baseUrl}/api/payments/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingId: '64b64c0f9f1f1f1f1f1f2222' }),
+    });
+    assert.equal(checkout.status, 401);
+    assert.equal((await checkout.json()).error.code, 'UNAUTHENTICATED');
+
     const preflight = await fetch(`${baseUrl}/api/v1/packages`, {
       method: 'OPTIONS',
       headers: {

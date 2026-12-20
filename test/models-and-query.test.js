@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
 import test from 'node:test';
 import Category from '../src/modules/categories/category.model.js';
 import Booking from '../src/modules/bookings/booking.model.js';
+import Payment from '../src/modules/payments/payment.model.js';
 import { buildAdminFilter } from '../src/modules/bookings/booking.repository.js';
 import CateringPackage from '../src/modules/packages/package.model.js';
 import {
@@ -41,6 +43,48 @@ test('booking model requires ownership, event details, prices, and status timest
   ]);
   assert.deepEqual(schema.path('paymentStatus').enumValues, ['not_due', 'due', 'paid']);
   assert.equal(schema.options.timestamps, true);
+});
+
+test('payment model validates paisa amounts and declares payment indexes', async () => {
+  const payment = new Payment({
+    bookingId: new mongoose.Types.ObjectId(),
+    customerId: 'customer-1',
+    managerId: 'manager-1',
+    amount: 12500,
+  });
+
+  assert.equal(payment.currency, 'bdt');
+  assert.equal(payment.status, 'pending');
+  assert.equal(payment.stripeSessionId, undefined);
+  assert.equal(payment.stripePaymentIntentId, undefined);
+  assert.deepEqual(Payment.schema.path('status').enumValues, [
+    'pending',
+    'paid',
+    'failed',
+    'cancelled',
+    'refunded',
+  ]);
+  assert.equal(Payment.schema.path('bookingId').options.ref, 'Booking');
+  assert.equal(Payment.schema.options.timestamps, true);
+
+  const indexes = Payment.schema.indexes();
+  assert.ok(indexes.some(([keys, options]) => (
+    keys.bookingId === 1
+    && options.unique === true
+    && options.partialFilterExpression.status === 'paid'
+  )));
+  assert.ok(indexes.some(([keys, options]) => (
+    keys.bookingId === 1
+    && options.unique === true
+    && options.partialFilterExpression.status === 'pending'
+  )));
+
+  await assert.rejects(new Payment({
+    bookingId: new mongoose.Types.ObjectId(),
+    customerId: 'customer-1',
+    managerId: 'manager-1',
+    amount: 125.5,
+  }).validate(), /Amount must be an integer number of paisa/);
 });
 
 test('admin booking filter combines manager, date, status, and customer-name matches', () => {

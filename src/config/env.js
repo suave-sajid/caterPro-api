@@ -5,6 +5,13 @@ dotenv.config();
 
 const envSchema = z.object({
   MONGODB_URI: z.string().trim().min(1),
+  STRIPE_SECRET_KEY: z.string().trim().min(1).optional(),
+  STRIPE_CHECKOUT_SUCCESS_URL: z.string().trim().url()
+    .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
+    .optional(),
+  STRIPE_CHECKOUT_CANCEL_URL: z.string().trim().url()
+    .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
+    .optional(),
   BETTER_AUTH_URL: z.string().trim().url()
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
     .default('http://localhost:3000'),
@@ -50,6 +57,9 @@ export function parseConfig(source) {
   return {
     port: env.PORT,
     mongoUri: env.MONGODB_URI,
+    stripeSecretKey: env.STRIPE_SECRET_KEY,
+    stripeCheckoutSuccessUrl: env.STRIPE_CHECKOUT_SUCCESS_URL,
+    stripeCheckoutCancelUrl: env.STRIPE_CHECKOUT_CANCEL_URL,
     betterAuthUrl: new URL(env.BETTER_AUTH_URL).origin,
     corsOrigins,
   };

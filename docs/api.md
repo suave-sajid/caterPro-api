@@ -1,6 +1,6 @@
 # Catering Management API
 
-All routes are prefixed with `/api/v1`. Responses use this envelope:
+Most routes are prefixed with `/api/v1`; the Stripe Checkout endpoint is `/api/payments/checkout`. Responses use this envelope:
 
 ```json
 {
@@ -230,7 +230,23 @@ Dashboard and analytics results use MongoDB aggregation pipelines. Monthly booki
 | GET | `/admin/transactions/:id` | Gets payment details for a booking |
 | GET | `/admin/transactions/awaiting-payment` | Lists completed bookings with payment due |
 
-Transaction records are read-only views over the existing booking totals and payment statuses; there is no separate payment transaction model or gateway processing. The list/detail response therefore has a null `transactionId`, `paymentMethod`, and `paymentDate`; `bookingId` identifies the source record. `bookingAmount` is the booking's stored total, not a gateway-confirmed transaction amount. Successful payments and verified revenue include only completed bookings marked `paymentStatus: "paid"`; pending payments count completed bookings marked `due`. Failed payment attempts are not tracked by the current model, so the summary returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted values `not_due`, `due`, and `paid`.
+These admin transaction records remain read-only views over booking totals and booking payment statuses; they do not yet read the Payment collection or represent gateway-confirmed transactions. The list/detail response therefore has a null `transactionId`, `paymentMethod`, and `paymentDate`; `bookingId` identifies the source record. `bookingAmount` is the booking's stored total, not a gateway-confirmed transaction amount. Successful payments and verified revenue include only completed bookings marked `paymentStatus: "paid"`; pending payments count completed bookings marked `due`. Failed payment attempts are not tracked by the booking summary, so it returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted booking values `not_due`, `due`, and `paid`.
+
+## Payments
+
+`POST /api/payments/checkout` requires a Customer JWT. Its request body accepts only a `bookingId`:
+
+```http
+POST /api/payments/checkout
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "bookingId": "64b64c0f9f1f1f1f1f1f2222"
+}
+```
+
+The booking must belong to the authenticated customer and have `bookingStatus: "completed"`. The server reads its stored total, converts it to integer paisa, and creates a BDT Stripe Checkout Session. The response includes `data.checkoutUrl`. Configure `STRIPE_SECRET_KEY`, `STRIPE_CHECKOUT_SUCCESS_URL`, and `STRIPE_CHECKOUT_CANCEL_URL` in the backend environment. Checkout creates a pending Payment record; payment confirmation and booking status updates are not implemented until webhook processing is added.
 
 ## Customer dashboard and profile
 
@@ -255,7 +271,7 @@ All routes in this section require a Customer JWT and operate only on that custo
 | PATCH | `/notifications/:id/read` | Marks one owned notification as read |
 | PATCH | `/notifications/read-all` | Marks all of the customer's unread notifications as read |
 
-Notification lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`). A notification contains its booking ID, type, message, read state, and timestamps. Notifications are generated for booking confirmation, rejection, and completion (used as the available event-progress update). The notification service also exposes a guarded internal payment-success hook, which only accepts a completed booking whose payment status is already `paid`. There is currently no payment processor or payment-success event source in this API, so this hook is available for future trusted payment-service integration and does not mark bookings paid.
+Notification lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`). A notification contains its booking ID, type, message, read state, and timestamps. Notifications are generated for booking confirmation, rejection, and completion (used as the available event-progress update). The notification service also exposes a guarded internal payment-success hook, which only accepts a completed booking whose payment status is already `paid`. Checkout creates Stripe sessions, but there is not yet a payment-success event source in this API, so checkout does not mark bookings paid or invoke this hook.
 
 ## Common status codes
 
@@ -266,4 +282,5 @@ Notification lists accept `page` (default `1`) and `limit` (default `20`, maximu
 - `403` authenticated user lacks the required role or attempts a forbidden role change
 - `404` resource missing
 - `409` duplicate category, category in use, unavailable package, invalid booking transition, concurrent role change, or archived package mutation
-- `503` Better Auth session or JWKS verification is unavailable
+- `502` Stripe Checkout API failure
+- `503` Better Auth session or JWKS verification is unavailable, or Stripe Checkout is not configured

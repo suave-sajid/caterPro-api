@@ -1,6 +1,6 @@
 # CaterPro API
 
-CaterPro's Express modular monolith uses JavaScript ES modules, MongoDB, and Mongoose. Phase 2 provides category and catering-package APIs. All API routes are currently public; authentication and authorization are not implemented.
+CaterPro's Express modular monolith uses JavaScript ES modules, MongoDB, and Mongoose. It provides public and role-protected APIs; authentication and route access are described in the API documentation.
 
 ## Requirements
 
@@ -15,7 +15,7 @@ CaterPro's Express modular monolith uses JavaScript ES modules, MongoDB, and Mon
    npm install
    ```
 
-2. Set `BETTER_AUTH_URL` to the origin serving the web app's `/api/auth` routes, and configure `CORS_ORIGIN` for the frontend origin. Keep your existing MongoDB URI.
+2. Set `BETTER_AUTH_URL` to the origin serving the web app's `/api/auth` routes, and configure `CORS_ORIGIN` for the frontend origin. Keep your existing MongoDB URI. For Stripe Checkout, configure `STRIPE_SECRET_KEY`, `STRIPE_CHECKOUT_SUCCESS_URL`, and `STRIPE_CHECKOUT_CANCEL_URL` in the backend environment; never expose or commit the secret key.
 3. Start the server:
 
    ```powershell
