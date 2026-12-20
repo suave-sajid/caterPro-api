@@ -275,6 +275,249 @@ export function buildAdminBookingDetailsPipeline(id, options) {
   ];
 }
 
+export function buildManagerBookingFilter(managerId, {
+  bookingStatus,
+  eventDateFrom,
+  eventDateTo,
+  customerIds,
+} = {}) {
+  const filter = { managerId };
+  if (bookingStatus) filter.bookingStatus = bookingStatus;
+  if (Array.isArray(customerIds)) filter.customerId = { $in: customerIds };
+
+  if (eventDateFrom || eventDateTo) {
+    filter.eventDate = {};
+    if (eventDateFrom) filter.eventDate.$gte = eventDateFrom;
+    if (eventDateTo) filter.eventDate.$lte = eventDateTo;
+  }
+  return filter;
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function buildManagerEventFilter(managerId, filters = {}, searchMatches) {
+  const resolvedEventStatus = { $ifNull: ['$eventStatus', '$bookingStatus'] };
+  const filter = {
+    managerId,
+    bookingStatus: { $in: ['confirmed', 'completed'] },
+    $expr: filters.eventStatus
+      ? { $eq: [resolvedEventStatus, filters.eventStatus] }
+      : {
+        $in: [
+          resolvedEventStatus,
+          ['confirmed', 'preparation', 'in_progress'],
+        ],
+      },
+  };
+
+  if (filters.eventDateFrom || filters.eventDateTo) {
+    filter.eventDate = {};
+    if (filters.eventDateFrom) filter.eventDate.$gte = filters.eventDateFrom;
+    if (filters.eventDateTo) filter.eventDate.$lte = filters.eventDateTo;
+  }
+
+  if (searchMatches) {
+    const alternatives = [];
+    if (searchMatches.customerIds?.length) {
+      alternatives.push({ customerId: { $in: searchMatches.customerIds } });
+    }
+    if (searchMatches.packageIds?.length) {
+      alternatives.push({ packageId: { $in: searchMatches.packageIds } });
+    }
+    if (searchMatches.search) {
+      alternatives.push({
+        eventLocation: new RegExp(escapeRegex(searchMatches.search), 'i'),
+      });
+    }
+    filter.$or = alternatives.length > 0
+      ? alternatives
+      : [{ _id: { $in: [] } }];
+  }
+
+  return filter;
+}
+
+function buildManagerBookingRelationsPipeline({
+  userCollectionName = 'user',
+  packageCollectionName = CateringPackage.collection.name,
+  includeMenuItems = false,
+} = {}) {
+  const packageProjection = {
+    _id: 1,
+    name: { $ifNull: ['$name', null] },
+    images: { $ifNull: ['$images', []] },
+  };
+  const packageView = {
+    id: { $toString: '$package._id' },
+    name: '$package.name',
+    images: '$package.images',
+  };
+  if (includeMenuItems) {
+    packageProjection.menuItems = { $ifNull: ['$menuItems', []] };
+    packageView.menuItems = '$package.menuItems';
+  }
+
+  return [
+    {
+      $lookup: {
+        from: userCollectionName,
+        let: { customerId: '$customerId' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $or: [
+                  { $eq: ['$id', '$$customerId'] },
+                  { $eq: [{ $toString: '$_id' }, '$$customerId'] },
+                ],
+              },
+            },
+          },
+          {
+            $project: {
+              _id: 1,
+              id: { $ifNull: ['$id', { $toString: '$_id' }] },
+              name: { $ifNull: ['$name', null] },
+            },
+          },
+          { $limit: 1 },
+        ],
+        as: 'customer',
+      },
+    },
+    { $unwind: { path: '$customer', preserveNullAndEmptyArrays: true } },
+    {
+      $lookup: {
+        from: packageCollectionName,
+        let: {
+          packageId: '$packageId',
+          bookingManagerId: '$managerId',
+        },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$_id', '$$packageId'] },
+                  { $eq: ['$managerId', '$$bookingManagerId'] },
+                ],
+              },
+            },
+          },
+          {
+            $project: {
+              ...packageProjection,
+            },
+          },
+          { $limit: 1 },
+        ],
+        as: 'package',
+      },
+    },
+    { $unwind: { path: '$package', preserveNullAndEmptyArrays: true } },
+    {
+      $project: {
+        _id: 0,
+        id: { $toString: '$_id' },
+        customer: {
+          $cond: [
+            { $ifNull: ['$customer._id', false] },
+            { id: '$customer.id', name: '$customer.name' },
+            null,
+          ],
+        },
+        package: {
+          $cond: [
+            { $ifNull: ['$package._id', false] },
+            packageView,
+            null,
+          ],
+        },
+        eventDate: 1,
+        eventLocation: 1,
+        guestCount: 1,
+        totalPrice: 1,
+        pricePerPerson: {
+          $cond: [
+            { $gt: ['$guestCount', 0] },
+            { $divide: ['$totalPrice', '$guestCount'] },
+            null,
+          ],
+        },
+        specialRequests: { $ifNull: ['$specialRequests', ''] },
+        bookingStatus: 1,
+        eventStatus: { $ifNull: ['$eventStatus', '$bookingStatus'] },
+        paymentStatus: 1,
+        createdAt: { $ifNull: ['$createdAt', null] },
+      },
+    },
+  ];
+}
+
+export function buildManagerBookingListPipeline(managerId, filters, options) {
+  return [
+    { $match: buildManagerBookingFilter(managerId, filters) },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $skip: (filters.page - 1) * filters.limit },
+    { $limit: filters.limit },
+    ...buildManagerBookingRelationsPipeline(options),
+  ];
+}
+
+export function buildManagerBookingDetailsPipeline(id, managerId, options) {
+  return [
+    {
+      $match: {
+        _id: new mongoose.Types.ObjectId(id),
+        managerId,
+      },
+    },
+    ...buildManagerBookingRelationsPipeline({
+      ...options,
+      includeMenuItems: true,
+    }),
+  ];
+}
+
+export function buildManagerEventListPipeline(
+  managerId,
+  filters,
+  searchMatches,
+  options,
+) {
+  return [
+    { $match: buildManagerEventFilter(managerId, filters, searchMatches) },
+    { $sort: { eventDate: 1, _id: 1 } },
+    { $skip: (filters.page - 1) * filters.limit },
+    { $limit: filters.limit },
+    ...buildManagerBookingRelationsPipeline(options),
+  ];
+}
+
+export function buildManagerEventDetailsPipeline(id, managerId, options) {
+  return [
+    {
+      $match: {
+        _id: new mongoose.Types.ObjectId(id),
+        managerId,
+        bookingStatus: { $in: ['confirmed', 'completed'] },
+        $expr: {
+          $in: [
+            { $ifNull: ['$eventStatus', '$bookingStatus'] },
+            ['confirmed', 'preparation', 'in_progress', 'completed'],
+          ],
+        },
+      },
+    },
+    ...buildManagerBookingRelationsPipeline({
+      ...options,
+      includeMenuItems: true,
+    }),
+  ];
+}
+
 export function buildAdminTransactionFilter({ paymentStatus }, searchMatches) {
   const filter = {};
   if (paymentStatus) filter.paymentStatus = paymentStatus;
@@ -458,6 +701,10 @@ export function createBookingRepository({
       return bookingModel.findOne({ _id: id, managerId }).lean();
     },
 
+    findById(id) {
+      return bookingModel.findById(id).lean();
+    },
+
     listForCustomer(customerId, pagination) {
       return findPage(bookingModel, { customerId }, pagination);
     },
@@ -502,8 +749,80 @@ export function createBookingRepository({
       };
     },
 
-    listForManager(managerId, pagination) {
-      return findPage(bookingModel, { managerId }, pagination);
+    async listForManager(managerId, filters) {
+      const filter = buildManagerBookingFilter(managerId, filters);
+      const [items, totalCount] = await Promise.all([
+        bookingModel.aggregate(
+          buildManagerBookingListPipeline(managerId, filters, {
+            packageCollectionName: packages.collection.name,
+          }),
+        ),
+        bookingModel.countDocuments(filter),
+      ]);
+      return {
+        items,
+        pagination: buildPagination(totalCount, filters.page, filters.limit),
+      };
+    },
+
+    async findManagerDetails(id, managerId) {
+      const [booking] = await bookingModel.aggregate(
+        buildManagerBookingDetailsPipeline(id, managerId, {
+          packageCollectionName: packages.collection.name,
+        }),
+      );
+      return booking ?? null;
+    },
+
+    async listManagerEvents(managerId, filters, searchMatches) {
+      const filter = buildManagerEventFilter(managerId, filters, searchMatches);
+      const [items, totalCount] = await Promise.all([
+        bookingModel.aggregate(
+          buildManagerEventListPipeline(
+            managerId,
+            filters,
+            searchMatches,
+            { packageCollectionName: packages.collection.name },
+          ),
+        ),
+        bookingModel.countDocuments(filter),
+      ]);
+      return {
+        items,
+        pagination: buildPagination(totalCount, filters.page, filters.limit),
+      };
+    },
+
+    async findManagerEventDetails(id, managerId) {
+      const [booking] = await bookingModel.aggregate(
+        buildManagerEventDetailsPipeline(id, managerId, {
+          packageCollectionName: packages.collection.name,
+        }),
+      );
+      return booking ?? null;
+    },
+
+    updateEventProgress(id, managerId, currentEventStatus, changes) {
+      const expectedStatus = currentEventStatus === 'confirmed'
+        ? {
+          $or: [
+            { eventStatus: 'confirmed' },
+            { eventStatus: { $exists: false } },
+          ],
+        }
+        : { eventStatus: currentEventStatus };
+
+      return bookingModel.findOneAndUpdate({
+        _id: id,
+        managerId,
+        bookingStatus: 'confirmed',
+        ...expectedStatus,
+      }, {
+        $set: changes,
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
     },
 
     listAll(pagination) {
@@ -578,6 +897,19 @@ export function createBookingRepository({
         bookingStatus: { $in: currentStatuses },
       }, {
         $set: changes,
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+
+    markPaidIfCompleted(id) {
+      return bookingModel.findOneAndUpdate({
+        _id: id,
+        bookingStatus: 'completed',
+        paymentStatus: { $ne: 'paid' },
+      }, {
+        $set: { paymentStatus: 'paid' },
       }, {
         new: true,
         runValidators: true,

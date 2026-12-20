@@ -6,6 +6,11 @@ import userRepository from '../users/user.repository.js';
 import bookingRepository from './booking.repository.js';
 
 const cancellableStatuses = ['pending', 'confirmed'];
+const nextEventStatuses = {
+  confirmed: 'preparation',
+  preparation: 'in_progress',
+  in_progress: 'completed',
+};
 
 function notFound() {
   return new AppError('Booking not found.', 404, 'BOOKING_NOT_FOUND');
@@ -17,6 +22,30 @@ function invalidTransition() {
     409,
     'INVALID_BOOKING_TRANSITION',
   );
+}
+
+function managerBookingView(booking) {
+  const specialRequests = booking.specialRequests ?? '';
+  const requestLines = specialRequests.split(/\r?\n/);
+  const eventTypeLine = requestLines.findIndex((line) => /^\s*Event type:\s*/i.test(line));
+  const eventType = eventTypeLine === -1
+    ? 'Not specified'
+    : requestLines[eventTypeLine].replace(/^\s*Event type:\s*/i, '').trim() || 'Not specified';
+
+  return {
+    ...booking,
+    eventType,
+    specialRequirements: requestLines
+      .filter((_line, index) => index !== eventTypeLine)
+      .join('\n')
+      .trim(),
+    eventStatus: booking.eventStatus
+      ?? (['confirmed', 'completed'].includes(booking.bookingStatus)
+        ? booking.bookingStatus
+        : null),
+    pricePerPerson: booking.pricePerPerson
+      ?? (booking.guestCount > 0 ? booking.totalPrice / booking.guestCount : null),
+  };
 }
 
 export function createBookingService({
@@ -42,10 +71,36 @@ export function createBookingService({
       await notifications.notifyBookingConfirmed(updated);
     } else if (changes.bookingStatus === 'rejected') {
       await notifications.notifyBookingRejected(updated);
-    } else if (changes.bookingStatus === 'completed') {
-      await notifications.notifyEventProgressUpdated(updated);
     }
     return updated;
+  }
+
+  async function changeEventProgress(id, managerId, nextEventStatus) {
+    const booking = await bookings.findForManager(id, managerId);
+    if (!booking) throw notFound();
+
+    const currentEventStatus = booking.eventStatus ?? booking.bookingStatus;
+    if (nextEventStatuses[currentEventStatus] !== nextEventStatus) {
+      throw invalidTransition();
+    }
+
+    const changes = { eventStatus: nextEventStatus };
+    if (nextEventStatus === 'completed') {
+      changes.bookingStatus = 'completed';
+      changes.paymentStatus = 'due';
+    }
+
+    const updated = await bookings.updateEventProgress(
+      id,
+      managerId,
+      currentEventStatus,
+      changes,
+    );
+    if (!updated) throw invalidTransition();
+    if (nextEventStatus === 'completed') {
+      await notifications.notifyEventProgressUpdated(updated);
+    }
+    return managerBookingView(updated);
   }
 
   return {
@@ -120,8 +175,59 @@ export function createBookingService({
       return cancelled;
     },
 
-    listReceived(query, managerId) {
-      return bookings.listForManager(managerId, query);
+    async listReceived(query, managerId) {
+      const customerIds = query.search
+        ? await users.findCustomerIdsByName(query.search)
+        : undefined;
+      const filters = customerIds === undefined
+        ? query
+        : { ...query, customerIds };
+      const result = await bookings.listForManager(managerId, filters);
+      return {
+        ...result,
+        items: result.items.map(managerBookingView),
+      };
+    },
+
+    async getReceivedById(id, managerId) {
+      const booking = await bookings.findManagerDetails(id, managerId);
+      if (!booking) throw notFound();
+      return managerBookingView(booking);
+    },
+
+    async listEvents(query, managerId) {
+      let searchMatches;
+      if (query.search) {
+        const [customerIds, packageIds] = await Promise.all([
+          users.findCustomerIdsByName(query.search),
+          packages.findIdsBySearch(query.search),
+        ]);
+        searchMatches = {
+          customerIds,
+          packageIds,
+          search: query.search,
+        };
+      }
+
+      const result = await bookings.listManagerEvents(
+        managerId,
+        query,
+        searchMatches,
+      );
+      return {
+        ...result,
+        items: result.items.map(managerBookingView),
+      };
+    },
+
+    async getEventById(id, managerId) {
+      const booking = await bookings.findManagerEventDetails(id, managerId);
+      if (!booking) throw notFound();
+      return managerBookingView(booking);
+    },
+
+    updateEventProgress(id, managerId, nextEventStatus) {
+      return changeEventProgress(id, managerId, nextEventStatus);
     },
 
     async listAdmin(query) {
@@ -152,6 +258,7 @@ export function createBookingService({
     async confirm(id, managerId) {
       return transitionForManager(id, managerId, 'pending', {
         bookingStatus: 'confirmed',
+        eventStatus: 'confirmed',
       });
     },
 
@@ -162,10 +269,7 @@ export function createBookingService({
     },
 
     async complete(id, managerId) {
-      return transitionForManager(id, managerId, 'confirmed', {
-        bookingStatus: 'completed',
-        paymentStatus: 'due',
-      });
+      return changeEventProgress(id, managerId, 'completed');
     },
 
     listAll(query) {

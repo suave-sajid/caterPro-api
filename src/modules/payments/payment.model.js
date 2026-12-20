@@ -24,6 +24,12 @@ const paymentSchema = new mongoose.Schema({
     trim: true,
     minlength: 1,
   },
+  paymentMethod: {
+    type: String,
+    trim: true,
+    minlength: 1,
+    maxlength: 50,
+  },
   amount: {
     type: Number,
     required: true,

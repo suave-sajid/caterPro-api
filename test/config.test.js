@@ -38,12 +38,28 @@ test('config reads the optional Stripe secret key from the environment', () => {
   const config = parseConfig({
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
     STRIPE_SECRET_KEY: 'sk_test_example',
+    STRIPE_WEBHOOK_SECRET: 'whsec_test_example',
   });
 
   assert.equal(config.stripeSecretKey, 'sk_test_example');
+  assert.equal(config.stripeWebhookSecret, 'whsec_test_example');
   assert.equal(parseConfig({
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
   }).stripeSecretKey, undefined);
+  assert.equal(parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+  }).stripeWebhookSecret, undefined);
+  const withoutStripe = parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    STRIPE_SECRET_KEY: '',
+    STRIPE_WEBHOOK_SECRET: '   ',
+    STRIPE_CHECKOUT_SUCCESS_URL: '',
+    STRIPE_CHECKOUT_CANCEL_URL: '',
+  });
+  assert.equal(withoutStripe.stripeSecretKey, undefined);
+  assert.equal(withoutStripe.stripeWebhookSecret, undefined);
+  assert.equal(withoutStripe.stripeCheckoutSuccessUrl, undefined);
+  assert.equal(withoutStripe.stripeCheckoutCancelUrl, undefined);
 });
 
 test('config reads Stripe Checkout redirect URLs and rejects non-HTTP protocols', () => {
@@ -73,8 +89,4 @@ test('config rejects missing MongoDB URI and invalid CORS origins', () => {
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
     CORS_ORIGIN: 'https://caterpro.example/path',
   }), /CORS_ORIGIN/);
-  assert.throws(() => parseConfig({
-    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
-    STRIPE_SECRET_KEY: ' ',
-  }), /STRIPE_SECRET_KEY/);
 });

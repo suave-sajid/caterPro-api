@@ -29,6 +29,30 @@ export function createBookingController(service = bookingService) {
       res.status(200).json(success('Received bookings retrieved.', bookings));
     }),
 
+    getReceivedById: asyncHandler(async (req, res) => {
+      const booking = await service.getReceivedById(req.params.id, req.authUser.id);
+      res.status(200).json(success('Received booking retrieved.', booking));
+    }),
+
+    listEvents: asyncHandler(async (req, res) => {
+      const events = await service.listEvents(req.validatedQuery, req.authUser.id);
+      res.status(200).json(success('Manager events retrieved.', events));
+    }),
+
+    getEventById: asyncHandler(async (req, res) => {
+      const event = await service.getEventById(req.params.id, req.authUser.id);
+      res.status(200).json(success('Manager event retrieved.', event));
+    }),
+
+    updateEventProgress: asyncHandler(async (req, res) => {
+      const event = await service.updateEventProgress(
+        req.params.id,
+        req.authUser.id,
+        req.body.eventStatus,
+      );
+      res.status(200).json(success('Event progress updated.', event));
+    }),
+
     confirm: asyncHandler(async (req, res) => {
       const booking = await service.confirm(req.params.id, req.authUser.id);
       res.status(200).json(success('Booking confirmed.', booking));

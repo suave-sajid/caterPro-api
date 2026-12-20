@@ -10,6 +10,10 @@ function createHarness({
   booking: bookingChanges = {},
   successfulPayment = null,
   initialPayment = null,
+  latestPayment = null,
+  customerPayment = null,
+  customerPaymentList = { items: [], pagination: { totalCount: 0 } },
+  retrievedSessions = {},
   stripeCreate = async () => null,
 } = {}) {
   const calls = [];
@@ -43,6 +47,22 @@ function createHarness({
       calls.push(['findPendingForBooking', id]);
       return id === booking._id && pending?.status === 'pending'
         ? { ...pending }
+        : null;
+    },
+    async listForCustomer(id, query) {
+      calls.push(['listForCustomer', id, query]);
+      return customerPaymentList;
+    },
+    async findForCustomer(id, customerId) {
+      calls.push(['findPaymentForCustomer', id, customerId]);
+      return customerId === booking.customerId && id === 'payment-1'
+        ? customerPayment
+        : null;
+    },
+    async findLatestForBooking(id, customerId) {
+      calls.push(['findLatestForBooking', id, customerId]);
+      return id === booking._id && customerId === booking.customerId
+        ? latestPayment
         : null;
     },
     async create(data) {
@@ -86,7 +106,7 @@ function createHarness({
         },
         async retrieve(id) {
           calls.push(['stripeRetrieve', id]);
-          return [...sessionsByIdempotencyKey.values()].find(
+          return retrievedSessions[id] ?? [...sessionsByIdempotencyKey.values()].find(
             (session) => session.id === id,
           );
         },
@@ -151,6 +171,22 @@ test('checkout rejects bookings not owned by the customer or not completed', asy
     incomplete.service.createCheckoutSession(bookingId, 'customer-1'),
     (error) => error.statusCode === 409 && error.code === 'BOOKING_NOT_COMPLETED',
   );
+
+  const cancelled = createHarness({
+    booking: { bookingStatus: 'cancelled' },
+  });
+  await assert.rejects(
+    cancelled.service.createCheckoutSession(bookingId, 'customer-1'),
+    (error) => error.statusCode === 409 && error.code === 'BOOKING_CANCELLED',
+  );
+
+  const notEligible = createHarness({
+    booking: { paymentStatus: 'not_due' },
+  });
+  await assert.rejects(
+    notEligible.service.createCheckoutSession(bookingId, 'customer-1'),
+    (error) => error.statusCode === 409 && error.code === 'BOOKING_PAYMENT_NOT_DUE',
+  );
 });
 
 test('checkout rejects previously paid bookings and invalid database amounts', async () => {
@@ -177,6 +213,41 @@ test('checkout rejects previously paid bookings and invalid database amounts', a
   );
 });
 
+test('checkout cancels expired sessions and allows a new attempt after failure', async () => {
+  const expired = createHarness({
+    initialPayment: {
+      _id: 'payment-expired',
+      status: 'pending',
+      stripeSessionId: 'cs_expired',
+      amount: 12525,
+    },
+    retrievedSessions: {
+      cs_expired: { id: 'cs_expired', status: 'expired' },
+    },
+  });
+  const renewed = await expired.service.createCheckoutSession(
+    bookingId,
+    'customer-1',
+  );
+  assert.equal(renewed.checkoutUrl, 'https://checkout.stripe.test/1');
+  assert.ok(expired.calls.some(
+    ([method, paymentId]) => method === 'cancelPending' && paymentId === 'payment-expired',
+  ));
+  assert.equal(expired.pending.stripeSessionId, 'cs_test_1');
+
+  const failed = createHarness({
+    initialPayment: {
+      _id: 'payment-failed',
+      status: 'failed',
+      amount: 12525,
+    },
+  });
+  const retried = await failed.service.createCheckoutSession(bookingId, 'customer-1');
+  assert.equal(retried.checkoutUrl, 'https://checkout.stripe.test/1');
+  assert.equal(failed.pending.status, 'pending');
+  assert.equal(failed.stripeSessionCreations, 1);
+});
+
 test('Stripe API failures return a safe gateway error', async () => {
   const harness = createHarness({
     stripeCreate: async () => {
@@ -191,5 +262,77 @@ test('Stripe API failures return a safe gateway error', async () => {
       && error.code === 'STRIPE_API_ERROR'
       && !error.message.includes('sensitive provider details')
     ),
+  );
+});
+
+test('customer payment history and details are scoped to the authenticated customer', async () => {
+  const result = {
+    items: [{ paymentId: 'payment-1' }],
+    pagination: { totalCount: 1, currentPage: 1, totalPages: 1, pageSize: 10 },
+  };
+  const harness = createHarness({
+    customerPaymentList: result,
+    customerPayment: { paymentId: 'payment-1' },
+  });
+  const query = { page: 1, limit: 10 };
+
+  assert.deepEqual(
+    await harness.service.listCustomerPayments(query, 'customer-1'),
+    result,
+  );
+  assert.deepEqual(
+    await harness.service.getCustomerPayment('payment-1', 'customer-1'),
+    { paymentId: 'payment-1' },
+  );
+  await assert.rejects(
+    harness.service.getCustomerPayment('payment-1', 'another-customer'),
+    (error) => error.statusCode === 404 && error.code === 'PAYMENT_NOT_FOUND',
+  );
+  assert.ok(harness.calls.some(
+    ([method, customerId]) => method === 'listForCustomer' && customerId === 'customer-1',
+  ));
+});
+
+test('booking payment status reports eligibility and honors a verified payment record', async () => {
+  const eligible = createHarness();
+  const eligibleStatus = await eligible.service.getBookingPaymentStatus(
+    bookingId,
+    'customer-1',
+  );
+  assert.equal(eligibleStatus.eligibleForPayment, true);
+
+  const harness = createHarness({
+    latestPayment: {
+      paymentId: 'payment-1',
+      paymentStatus: 'paid',
+    },
+  });
+
+  assert.deepEqual(
+    await harness.service.getBookingPaymentStatus(bookingId, 'customer-1'),
+    {
+      bookingId,
+      bookingStatus: 'completed',
+      paymentStatus: 'paid',
+      eligibleForPayment: false,
+      latestPayment: {
+        paymentId: 'payment-1',
+        paymentStatus: 'paid',
+      },
+    },
+  );
+
+  const cancelled = createHarness({
+    booking: { bookingStatus: 'cancelled' },
+  });
+  const status = await cancelled.service.getBookingPaymentStatus(
+    bookingId,
+    'customer-1',
+  );
+  assert.equal(status.eligibleForPayment, false);
+
+  await assert.rejects(
+    cancelled.service.getBookingPaymentStatus(bookingId, 'another-customer'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
   );
 });

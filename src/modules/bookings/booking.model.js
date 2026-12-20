@@ -48,6 +48,10 @@ const bookingSchema = new mongoose.Schema({
     required: true,
     default: 'pending',
   },
+  eventStatus: {
+    type: String,
+    enum: ['confirmed', 'preparation', 'in_progress', 'completed'],
+  },
   paymentStatus: {
     type: String,
     enum: ['not_due', 'due', 'paid'],

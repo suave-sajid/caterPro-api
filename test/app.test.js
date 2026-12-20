@@ -34,6 +34,10 @@ test('main app mounts all API modules with CORS', async () => {
     assert.equal(managerOverview.status, 401);
     assert.equal((await managerOverview.json()).error.code, 'UNAUTHENTICATED');
 
+    const managerPayments = await fetch(`${baseUrl}/api/v1/manager/payments`);
+    assert.equal(managerPayments.status, 401);
+    assert.equal((await managerPayments.json()).error.code, 'UNAUTHENTICATED');
+
     const adminUsers = await fetch(`${baseUrl}/api/v1/users`);
     assert.equal(adminUsers.status, 401);
     assert.equal((await adminUsers.json()).error.code, 'UNAUTHENTICATED');
@@ -45,6 +49,16 @@ test('main app mounts all API modules with CORS', async () => {
     const customerDashboard = await fetch(`${baseUrl}/api/v1/customers/dashboard`);
     assert.equal(customerDashboard.status, 401);
     assert.equal((await customerDashboard.json()).error.code, 'UNAUTHENTICATED');
+
+    const customerPayments = await fetch(`${baseUrl}/api/v1/customers/payments`);
+    assert.equal(customerPayments.status, 401);
+    assert.equal((await customerPayments.json()).error.code, 'UNAUTHENTICATED');
+
+    const bookingPaymentStatus = await fetch(
+      `${baseUrl}/api/v1/customers/bookings/64b64c0f9f1f1f1f1f1f2222/payment`,
+    );
+    assert.equal(bookingPaymentStatus.status, 401);
+    assert.equal((await bookingPaymentStatus.json()).error.code, 'UNAUTHENTICATED');
 
     const notifications = await fetch(`${baseUrl}/api/v1/notifications`);
     assert.equal(notifications.status, 401);

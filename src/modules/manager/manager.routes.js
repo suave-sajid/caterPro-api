@@ -1,6 +1,12 @@
 import express from 'express';
 import { createJwtAuthenticate, requireRole } from '../../middleware/authenticate.js';
 import managerController from './manager.controller.js';
+import {
+  managerPaymentIdParamsSchema,
+  managerPaymentListQuerySchema,
+  managerPendingPaymentQuerySchema,
+} from './manager-payment.validation.js';
+import validateRequest from '../../middleware/validateRequest.js';
 
 export function createManagerRouter({
   controller = managerController,
@@ -14,6 +20,34 @@ export function createManagerRouter({
     authenticate,
     authorize('catering-manager'),
     controller.overview,
+  );
+
+  router.get(
+    '/payments/summary',
+    authenticate,
+    authorize('catering-manager'),
+    controller.paymentSummary,
+  );
+  router.get(
+    '/payments/pending',
+    authenticate,
+    authorize('catering-manager'),
+    validateRequest(managerPendingPaymentQuerySchema, 'query'),
+    controller.listPendingPayments,
+  );
+  router.get(
+    '/payments/:id',
+    authenticate,
+    authorize('catering-manager'),
+    validateRequest(managerPaymentIdParamsSchema, 'params'),
+    controller.getPayment,
+  );
+  router.get(
+    '/payments',
+    authenticate,
+    authorize('catering-manager'),
+    validateRequest(managerPaymentListQuerySchema, 'query'),
+    controller.listPayments,
   );
 
   return router;

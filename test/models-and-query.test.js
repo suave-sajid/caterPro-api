@@ -24,6 +24,9 @@ test('category and package models declare query and uniqueness indexes', () => {
     keys.status === 1 && keys.categoryId === 1 && keys.pricePerPerson === 1
   )));
   assert.ok(packageIndexes.some(([keys]) => keys.normalizedName === 1));
+  assert.equal(CateringPackage.schema.path('additionalInformation').instance, 'String');
+  assert.equal(CateringPackage.schema.path('additionalInformation').defaultValue, '');
+  assert.equal(CateringPackage.schema.path('menuItems').schema.path('description').isRequired, true);
 });
 
 test('booking model requires ownership, event details, prices, and status timestamps', () => {
@@ -41,6 +44,12 @@ test('booking model requires ownership, event details, prices, and status timest
     'completed',
     'cancelled',
   ]);
+  assert.deepEqual(schema.path('eventStatus').enumValues, [
+    'confirmed',
+    'preparation',
+    'in_progress',
+    'completed',
+  ]);
   assert.deepEqual(schema.path('paymentStatus').enumValues, ['not_due', 'due', 'paid']);
   assert.equal(schema.options.timestamps, true);
 });
@@ -57,6 +66,8 @@ test('payment model validates paisa amounts and declares payment indexes', async
   assert.equal(payment.status, 'pending');
   assert.equal(payment.stripeSessionId, undefined);
   assert.equal(payment.stripePaymentIntentId, undefined);
+  assert.equal(payment.paymentMethod, undefined);
+  assert.equal(Payment.schema.path('paymentMethod').options.maxlength, 50);
   assert.deepEqual(Payment.schema.path('status').enumValues, [
     'pending',
     'paid',

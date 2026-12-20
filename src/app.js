@@ -13,6 +13,7 @@ import customerRoutes from './modules/customers/customer.routes.js';
 import notificationRoutes from './modules/notifications/notification.routes.js';
 import managerRoutes from './modules/manager/manager.routes.js';
 import paymentRoutes from './modules/payments/payment.routes.js';
+import paymentWebhookRoutes from './modules/payments/payment.webhook.routes.js';
 
 const app = express();
 
@@ -20,6 +21,7 @@ app.use(cors({
   origin: config.corsOrigins,
   credentials: config.corsOrigins !== '*',
 }));
+app.use('/api/payments', paymentWebhookRoutes);
 app.use(express.json({ limit: '1mb' }));
 
 app.use('/api/v1/health', healthRoutes);

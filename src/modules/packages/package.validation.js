@@ -18,7 +18,7 @@ export const menuItemParamsSchema = z.object({
 
 export const menuItemSchema = z.object({
   name: z.string().trim().min(2).max(100),
-  description: z.string().trim().max(1000).optional(),
+  description: z.string().trim().min(1).max(1000),
   foodCategory: z.string().trim().min(2).max(80),
   image: imageUrl.optional(),
 }).strict();
@@ -26,6 +26,7 @@ export const menuItemSchema = z.object({
 const packageFields = {
   name,
   description,
+  additionalInformation: z.string().trim().max(5000),
   categoryId: objectId,
   pricePerPerson: z.number().finite().positive(),
   minimumGuestCount: z.number().int().min(1).max(100000),
@@ -38,6 +39,7 @@ export const createPackageSchema = z.object({
   ...packageFields,
   images: packageFields.images.default([]),
   menuItems: packageFields.menuItems.default([]),
+  additionalInformation: packageFields.additionalInformation.default(''),
   status: packageFields.status.default('draft'),
 }).strict();
 

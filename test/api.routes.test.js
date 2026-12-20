@@ -129,8 +129,9 @@ test('package writes are manager-only and assign packages to the authenticated o
     async update(id, input) {
       return { _id: id, ...input, managerId: 'manager-1' };
     },
-    async archive(id) {
-      return { _id: id, status: 'archived', managerId: 'public-api' };
+    async archive(id, managerId) {
+      calls.push(['archive', id, managerId]);
+      return { _id: id, status: 'archived', managerId };
     },
     async addMenuItem(id, input) {
       return { _id: id, menuItems: [input] };
@@ -157,9 +158,16 @@ test('package writes are manager-only and assign packages to the authenticated o
       const body = {
         name: 'Garden Buffet',
         description: 'A balanced menu for celebrations and business events.',
+        additionalInformation: 'Please share dietary requirements before booking.',
         categoryId: '64b64c0f9f1f1f1f1f1f1111',
         pricePerPerson: 42.5,
         minimumGuestCount: 15,
+        menuItems: [{
+          name: 'Herbed rice',
+          description: 'Steamed rice with fresh herbs.',
+          foodCategory: 'Main',
+          image: 'https://images.example.com/herbed-rice.jpg',
+        }],
       };
 
       let response = await fetch(url, {
@@ -168,7 +176,10 @@ test('package writes are manager-only and assign packages to the authenticated o
         body: JSON.stringify(body),
       });
       assert.equal(response.status, 201);
-      assert.equal((await response.json()).data.managerId, 'manager-1');
+      const createdPackage = (await response.json()).data;
+      assert.equal(createdPackage.managerId, 'manager-1');
+      assert.equal(createdPackage.additionalInformation, body.additionalInformation);
+      assert.deepEqual(createdPackage.menuItems, body.menuItems);
       assert.equal(calls.find(([operation]) => operation === 'create')[1].name, body.name);
 
       response = await fetch(url, {
@@ -178,11 +189,13 @@ test('package writes are manager-only and assign packages to the authenticated o
       });
       assert.equal(response.status, 400);
 
-      response = await fetch(`${url}/mine?page=2&limit=5`);
+      response = await fetch(`${url}/mine?page=2&limit=5&search=Garden&categoryId=64b64c0f9f1f1f1f1f1f1111`);
       assert.equal(response.status, 200);
       const allPackagesQuery = calls.find(([operation]) => operation === 'listMine')[1];
       assert.equal(allPackagesQuery.page, 2);
       assert.equal(allPackagesQuery.limit, 5);
+      assert.equal(allPackagesQuery.search, 'Garden');
+      assert.equal(allPackagesQuery.categoryId, '64b64c0f9f1f1f1f1f1f1111');
       assert.equal(allPackagesQuery.managerId, 'manager-1');
 
       response = await fetch(`${url}/64b64c0f9f1f1f1f1f1f2222`);
@@ -196,6 +209,16 @@ test('package writes are manager-only and assign packages to the authenticated o
       });
       assert.equal(response.status, 200);
       assert.equal((await response.json()).data.name, 'Publicly Updated Buffet');
+
+      response = await fetch(`${url}/64b64c0f9f1f1f1f1f1f2222`, {
+        method: 'DELETE',
+      });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).data.status, 'archived');
+      assert.deepEqual(calls.find(([operation]) => operation === 'archive').slice(1), [
+        '64b64c0f9f1f1f1f1f1f2222',
+        'manager-1',
+      ]);
 
       response = await fetch(`${url}/admin?page=2&limit=5&status=archived`);
       assert.equal(response.status, 200);

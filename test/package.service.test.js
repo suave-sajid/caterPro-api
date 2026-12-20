@@ -120,15 +120,24 @@ test('package creation assigns the authenticated manager as owner', async () => 
   const result = await service.create({
     name: '  Classic Buffet ',
     description: 'A complete buffet menu for events.',
+    additionalInformation: 'Please share dietary requirements before booking.',
     categoryId,
     pricePerPerson: 35,
     minimumGuestCount: 10,
+    menuItems: [{
+      name: 'Roast vegetables',
+      description: 'Seasonal vegetables roasted with herbs.',
+      foodCategory: 'Side',
+    }],
     managerId: 'attacker-controlled-id',
   }, 'manager-1');
 
   assert.equal(result.managerId, 'manager-1');
   assert.equal(result.normalizedName, 'classic buffet');
-  assert.equal(calls.find(([name]) => name === 'create')[1].managerId, 'manager-1');
+  const created = calls.find(([name]) => name === 'create')[1];
+  assert.equal(created.managerId, 'manager-1');
+  assert.equal(created.additionalInformation, 'Please share dietary requirements before booking.');
+  assert.equal(created.menuItems[0].name, 'Roast vegetables');
 });
 
 test('package creation rejects missing or inactive categories', async () => {
@@ -141,11 +150,18 @@ test('package creation rejects missing or inactive categories', async () => {
 
 test('package updates and archives are scoped to the owning manager', async () => {
   const { service, calls } = createHarness();
-  const updated = await service.update(packageId, { name: 'Revised Buffet' }, 'manager-1');
+  const updated = await service.update(packageId, {
+    name: 'Revised Buffet',
+    additionalInformation: 'Updated service details.',
+  }, 'manager-1');
   assert.equal(updated.normalizedName, 'revised buffet');
   assert.deepEqual(
     calls.find(([name]) => name === 'updateById').slice(1),
-    [packageId, 'manager-1', { name: 'Revised Buffet', normalizedName: 'revised buffet' }],
+    [packageId, 'manager-1', {
+      name: 'Revised Buffet',
+      additionalInformation: 'Updated service details.',
+      normalizedName: 'revised buffet',
+    }],
   );
 
   const archived = await service.archive(packageId, 'manager-1');

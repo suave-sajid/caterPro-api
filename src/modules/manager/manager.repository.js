@@ -233,7 +233,7 @@ export function buildManagerOverviewPipeline(
               eventDate: 1,
               location: '$eventLocation',
               guestCount: 1,
-              eventStatus: '$bookingStatus',
+              eventStatus: { $ifNull: ['$eventStatus', '$bookingStatus'] },
             },
           },
         ],

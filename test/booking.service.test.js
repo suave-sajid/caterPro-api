@@ -25,6 +25,9 @@ function createHarness({
     totalPrice: 850,
     specialRequests: '',
     bookingStatus,
+    eventStatus: ['confirmed', 'completed'].includes(bookingStatus)
+      ? bookingStatus
+      : undefined,
     paymentStatus: bookingStatus === 'completed' ? 'due' : 'not_due',
   };
   const bookings = {
@@ -67,6 +70,43 @@ function createHarness({
     async findAdminDetails(id) {
       calls.push(['findAdminDetails', id]);
       return id === bookingId ? { ...booking, customer: { id: 'customer-1' } } : null;
+    },
+    async findManagerDetails(id, managerId) {
+      calls.push(['findManagerDetails', id, managerId]);
+      return id === bookingId && managerId === booking.managerId
+        ? {
+          ...booking,
+          customer: { id: 'customer-1', name: 'Taylor Example' },
+          package: { id: packageId, name: 'Buffet', menuItems: [] },
+        }
+        : null;
+    },
+    async listManagerEvents(managerId, query, searchMatches) {
+      calls.push(['listManagerEvents', managerId, query, searchMatches]);
+      return { items: [], pagination: { currentPage: query.page } };
+    },
+    async findManagerEventDetails(id, managerId) {
+      calls.push(['findManagerEventDetails', id, managerId]);
+      return id === bookingId && managerId === booking.managerId
+        ? {
+          ...booking,
+          customer: { id: 'customer-1', name: 'Taylor Example' },
+          package: { id: packageId, name: 'Buffet', menuItems: [] },
+        }
+        : null;
+    },
+    async updateEventProgress(id, managerId, currentEventStatus, changes) {
+      calls.push(['updateEventProgress', id, managerId, currentEventStatus, changes]);
+      const currentStatus = booking.eventStatus ?? booking.bookingStatus;
+      if (
+        id !== bookingId
+        || managerId !== booking.managerId
+        || booking.bookingStatus !== 'confirmed'
+        || currentStatus !== currentEventStatus
+      ) return null;
+
+      Object.assign(booking, changes);
+      return { ...booking };
     },
     async updateStatus(id, ownership, statuses, changes) {
       calls.push(['updateStatus', id, ownership, statuses, changes]);
@@ -206,13 +246,25 @@ test('customer reads and cancellations are scoped to their own eligible bookings
 test('only pending bookings can be confirmed or rejected; completion makes payment due', async () => {
   const { service, calls, notificationCalls } = createHarness();
   await service.confirm(bookingId, 'manager-1');
-  assert.equal(calls.at(-1)[4].bookingStatus, 'confirmed');
+  assert.deepEqual(calls.at(-1)[4], {
+    bookingStatus: 'confirmed',
+    eventStatus: 'confirmed',
+  });
+
+  await service.updateEventProgress(bookingId, 'manager-1', 'preparation');
+  assert.deepEqual(calls.at(-1)[4], { eventStatus: 'preparation' });
+  assert.equal(calls.at(-1)[4].paymentStatus, undefined);
+  await service.updateEventProgress(bookingId, 'manager-1', 'in_progress');
+  assert.deepEqual(calls.at(-1)[4], { eventStatus: 'in_progress' });
 
   await service.complete(bookingId, 'manager-1');
   assert.deepEqual(calls.at(-1)[4], {
+    eventStatus: 'completed',
     bookingStatus: 'completed',
     paymentStatus: 'due',
   });
+  assert.equal(calls.at(-1)[0], 'updateEventProgress');
+  assert.equal(calls.at(-1)[3], 'in_progress');
 
   const pending = createHarness();
   await pending.service.reject(bookingId, 'manager-1');
@@ -227,6 +279,29 @@ test('only pending bookings can be confirmed or rejected; completion makes payme
   await assert.rejects(
     service.complete(bookingId, 'manager-1'),
     (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+});
+
+test('manager event transitions must follow the configured order and remain owner-scoped', async () => {
+  const { service, calls, booking } = createHarness({ bookingStatus: 'confirmed' });
+
+  await assert.rejects(
+    service.updateEventProgress(bookingId, 'manager-1', 'in_progress'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+  assert.equal(calls.some(([name]) => name === 'updateEventProgress'), false);
+
+  await service.updateEventProgress(bookingId, 'manager-1', 'preparation');
+  await assert.rejects(
+    service.updateEventProgress(bookingId, 'manager-1', 'preparation'),
+    (error) => error.statusCode === 409 && error.code === 'INVALID_BOOKING_TRANSITION',
+  );
+  assert.equal(booking.bookingStatus, 'confirmed');
+  assert.equal(booking.paymentStatus, 'not_due');
+
+  await assert.rejects(
+    service.updateEventProgress(bookingId, 'manager-2', 'in_progress'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
   );
 });
 
@@ -250,6 +325,147 @@ test('managers and admins receive listings scoped to their authorization', async
     { page: 1, limit: 20 },
   ]);
   assert.deepEqual(calls.find(([name]) => name === 'listAll')[1], { page: 2, limit: 10 });
+});
+
+test('manager booking search filters customer names and preserves manager scope', async () => {
+  const calls = [];
+  const service = createBookingService({
+    bookings: {
+      async listForManager(managerId, filters) {
+        calls.push(['listForManager', managerId, filters]);
+        return { items: [], pagination: { currentPage: filters.page } };
+      },
+    },
+    users: {
+      async findCustomerIdsByName(name) {
+        calls.push(['findCustomerIdsByName', name]);
+        return ['customer-1'];
+      },
+    },
+  });
+  const query = {
+    page: 2,
+    limit: 10,
+    search: 'Taylor',
+    bookingStatus: 'pending',
+    eventDateFrom: new Date('2027-01-01T00:00:00.000Z'),
+  };
+
+  await service.listReceived(query, 'manager-1');
+  assert.deepEqual(calls, [
+    ['findCustomerIdsByName', 'Taylor'],
+    ['listForManager', 'manager-1', { ...query, customerIds: ['customer-1'] }],
+  ]);
+});
+
+test('manager booking details include parsed event details and reject other managers', async () => {
+  const { service, calls } = createHarness();
+  const result = await service.getReceivedById(bookingId, 'manager-1');
+  assert.equal(result.customer.name, 'Taylor Example');
+  assert.equal(result.eventType, 'Not specified');
+  assert.equal(result.pricePerPerson, 42.5);
+  assert.deepEqual(calls.find(([name]) => name === 'findManagerDetails'), [
+    'findManagerDetails',
+    bookingId,
+    'manager-1',
+  ]);
+
+  await assert.rejects(
+    service.getReceivedById(bookingId, 'manager-2'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
+  );
+});
+
+test('manager booking details separate event type from special requirements', async () => {
+  const { service } = createHarness();
+  const serviceWithEvent = createBookingService({
+    bookings: {
+      async findManagerDetails() {
+        return {
+          id: bookingId,
+          guestCount: 20,
+          totalPrice: 850,
+          specialRequests: 'Event type: Wedding\n\nVegetarian options, please.',
+        };
+      },
+    },
+  });
+  const result = await serviceWithEvent.getReceivedById(bookingId, 'manager-1');
+  assert.equal(result.eventType, 'Wedding');
+  assert.equal(result.specialRequirements, 'Vegetarian options, please.');
+  assert.equal(result.pricePerPerson, 42.5);
+});
+
+test('manager event list searches customer and package records and returns scoped events', async () => {
+  const calls = [];
+  const service = createBookingService({
+    bookings: {
+      async listManagerEvents(managerId, query, searchMatches) {
+        calls.push(['listManagerEvents', managerId, query, searchMatches]);
+        return {
+          items: [{
+            id: bookingId,
+            guestCount: 20,
+            totalPrice: 850,
+            specialRequests: 'Event type: Wedding\n\nVegetarian options.',
+            bookingStatus: 'confirmed',
+            eventStatus: 'preparation',
+          }],
+          pagination: { currentPage: query.page },
+        };
+      },
+    },
+    users: {
+      async findCustomerIdsByName(search) {
+        calls.push(['findCustomerIdsByName', search]);
+        return ['customer-1'];
+      },
+    },
+    packages: {
+      async findIdsBySearch(search) {
+        calls.push(['findIdsBySearch', search]);
+        return [packageId];
+      },
+    },
+  });
+  const query = {
+    page: 2,
+    limit: 10,
+    search: 'Wedding',
+    eventStatus: 'preparation',
+    eventDateFrom: new Date('2027-01-01T00:00:00.000Z'),
+  };
+
+  const result = await service.listEvents(query, 'manager-1');
+  assert.equal(result.items[0].eventType, 'Wedding');
+  assert.equal(result.items[0].eventStatus, 'preparation');
+  assert.equal(result.items[0].specialRequirements, 'Vegetarian options.');
+  assert.deepEqual(calls, [
+    ['findCustomerIdsByName', 'Wedding'],
+    ['findIdsBySearch', 'Wedding'],
+    ['listManagerEvents', 'manager-1', query, {
+      customerIds: ['customer-1'],
+      packageIds: [packageId],
+      search: 'Wedding',
+    }],
+  ]);
+});
+
+test('manager event details are scoped and include the stored event status', async () => {
+  const { service, calls } = createHarness({ bookingStatus: 'confirmed' });
+  const event = await service.getEventById(bookingId, 'manager-1');
+  assert.equal(event.eventStatus, 'confirmed');
+  assert.equal(event.package.name, 'Buffet');
+  assert.deepEqual(calls.find(([name]) => name === 'findManagerEventDetails'), [
+    'findManagerEventDetails',
+    bookingId,
+    'manager-1',
+  ]);
+
+  await assert.rejects(
+    service.getEventById(bookingId, 'manager-2'),
+    (error) => error.statusCode === 404 && error.code === 'BOOKING_NOT_FOUND',
+  );
 });
 
 test('admin booking search resolves customer names and preserves all filters', async () => {

@@ -73,6 +73,10 @@ test('manager overview pipeline scopes every analytic to its authenticated owner
       eventDate: { $gte: now },
     },
   });
+  assert.deepEqual(
+    facets.upcomingEvents.at(-1).$project.eventStatus,
+    { $ifNull: ['$eventStatus', '$bookingStatus'] },
+  );
 
   const packageLookups = [
     facets.mostPopularPackages,

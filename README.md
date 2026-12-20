@@ -15,7 +15,7 @@ CaterPro's Express modular monolith uses JavaScript ES modules, MongoDB, and Mon
    npm install
    ```
 
-2. Set `BETTER_AUTH_URL` to the origin serving the web app's `/api/auth` routes, and configure `CORS_ORIGIN` for the frontend origin. Keep your existing MongoDB URI. For Stripe Checkout, configure `STRIPE_SECRET_KEY`, `STRIPE_CHECKOUT_SUCCESS_URL`, and `STRIPE_CHECKOUT_CANCEL_URL` in the backend environment; never expose or commit the secret key.
+2. Set `BETTER_AUTH_URL` to the origin serving the web app's `/api/auth` routes, and configure `CORS_ORIGIN` for the frontend origin. Keep your existing MongoDB URI. For Stripe Checkout and webhook verification, configure `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_CHECKOUT_SUCCESS_URL`, and `STRIPE_CHECKOUT_CANCEL_URL` in the backend environment; never expose or commit either secret.
 3. Start the server:
 
    ```powershell

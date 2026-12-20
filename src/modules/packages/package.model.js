@@ -12,7 +12,8 @@ const menuItemSchema = new mongoose.Schema({
     type: String,
     trim: true,
     maxlength: 1000,
-    default: '',
+    minlength: 1,
+    required: true,
   },
   foodCategory: {
     type: String,
@@ -49,6 +50,12 @@ const packageSchema = new mongoose.Schema({
     trim: true,
     minlength: 10,
     maxlength: 5000,
+  },
+  additionalInformation: {
+    type: String,
+    trim: true,
+    maxlength: 5000,
+    default: '',
   },
   categoryId: {
     type: mongoose.Schema.Types.ObjectId,

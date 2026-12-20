@@ -4,15 +4,40 @@ import AppError from '../../utils/AppError.js';
 import bookingRepository from '../bookings/booking.repository.js';
 import paymentRepository from './payment.repository.js';
 
+const successfulWebhookEvents = new Set([
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded',
+]);
+const failedWebhookEventStatuses = new Map([
+  ['checkout.session.async_payment_failed', 'failed'],
+  ['checkout.session.expired', 'cancelled'],
+]);
+
 function bookingNotFound() {
   return new AppError('Booking not found.', 404, 'BOOKING_NOT_FOUND');
 }
 
 function paymentUnavailable() {
   return new AppError(
-    'Payment is available only for completed bookings.',
+    'Payment is available only for completed bookings with payment due.',
     409,
     'BOOKING_NOT_COMPLETED',
+  );
+}
+
+function bookingCancelled() {
+  return new AppError(
+    'Payment is not available for cancelled bookings.',
+    409,
+    'BOOKING_CANCELLED',
+  );
+}
+
+function bookingPaymentNotDue() {
+  return new AppError(
+    'Payment is not due for this booking.',
+    409,
+    'BOOKING_PAYMENT_NOT_DUE',
   );
 }
 
@@ -22,6 +47,10 @@ function paymentAlreadyCompleted() {
     409,
     'PAYMENT_ALREADY_COMPLETED',
   );
+}
+
+function paymentNotFound() {
+  return new AppError('Payment not found.', 404, 'PAYMENT_NOT_FOUND');
 }
 
 function checkoutInProgress() {
@@ -52,12 +81,68 @@ function bookingAmountInPaisa(totalPrice) {
   return amount;
 }
 
+function invalidWebhookSignature() {
+  return new AppError(
+    'Stripe webhook signature is invalid.',
+    400,
+    'INVALID_STRIPE_SIGNATURE',
+  );
+}
+
+function invalidWebhookSession() {
+  return new AppError(
+    'Stripe Checkout Session does not match a recorded payment.',
+    400,
+    'PAYMENT_SESSION_MISMATCH',
+  );
+}
+
+function webhookConfigurationError() {
+  return new AppError(
+    'Stripe webhook signing secret is not configured.',
+    503,
+    'STRIPE_WEBHOOK_NOT_CONFIGURED',
+  );
+}
+
+function verifyWebhookSession(payment, booking, session) {
+  let bookingAmount;
+  try {
+    bookingAmount = bookingAmountInPaisa(booking.totalPrice);
+  } catch {
+    throw invalidWebhookSession();
+  }
+
+  const bookingId = String(payment.bookingId);
+  const currency = String(session.currency || '').toLowerCase();
+  if (
+    String(session.id) !== payment.stripeSessionId
+    || String(booking._id) !== bookingId
+    || String(payment.customerId) !== String(booking.customerId)
+    || String(payment.managerId) !== String(booking.managerId)
+    || booking.bookingStatus !== 'completed'
+    || session.client_reference_id !== bookingId
+    || session.metadata?.bookingId !== bookingId
+    || session.metadata?.paymentId !== String(payment._id)
+    || session.metadata?.customerId !== String(payment.customerId)
+    || session.metadata?.managerId !== String(payment.managerId)
+    || currency !== payment.currency
+    || currency !== 'bdt'
+    || !Number.isSafeInteger(session.amount_total)
+    || session.amount_total !== payment.amount
+    || bookingAmount !== payment.amount
+  ) {
+    throw invalidWebhookSession();
+  }
+}
+
 export function createPaymentService({
   bookings = bookingRepository,
   payments = paymentRepository,
   stripeClientFactory = getStripeClient,
   successUrl = config.stripeCheckoutSuccessUrl,
   cancelUrl = config.stripeCheckoutCancelUrl,
+  webhookSecret = config.stripeWebhookSecret,
 } = {}) {
   async function reservePayment(booking, customerId, amount) {
     try {
@@ -86,16 +171,25 @@ export function createPaymentService({
     }
   }
 
+  function requireCustomerId(customerId) {
+    if (typeof customerId !== 'string' || customerId.length === 0) {
+      throw new AppError('Authentication is required.', 401, 'UNAUTHENTICATED');
+    }
+  }
+
   return {
     async createCheckoutSession(bookingId, customerId) {
+      requireCustomerId(customerId);
       const booking = await bookings.findForCustomer(bookingId, customerId);
       if (!booking) throw bookingNotFound();
-      if (booking.bookingStatus !== 'completed') throw paymentUnavailable();
+      if (booking.bookingStatus === 'cancelled') throw bookingCancelled();
 
       const successfulPayment = await payments.findSuccessfulForBooking(booking._id);
       if (booking.paymentStatus === 'paid' || successfulPayment) {
         throw paymentAlreadyCompleted();
       }
+      if (booking.bookingStatus !== 'completed') throw paymentUnavailable();
+      if (booking.paymentStatus !== 'due') throw bookingPaymentNotDue();
 
       const amount = bookingAmountInPaisa(booking.totalPrice);
       if (!successUrl || !cancelUrl) {
@@ -167,6 +261,122 @@ export function createPaymentService({
       if (!savedPayment) throw checkoutInProgress();
 
       return { checkoutUrl: session.url };
+    },
+
+    listCustomerPayments(query, customerId) {
+      requireCustomerId(customerId);
+      return payments.listForCustomer(customerId, query);
+    },
+
+    async getCustomerPayment(id, customerId) {
+      requireCustomerId(customerId);
+      const payment = await payments.findForCustomer(id, customerId);
+      if (!payment) throw paymentNotFound();
+      return payment;
+    },
+
+    async getBookingPaymentStatus(bookingId, customerId) {
+      requireCustomerId(customerId);
+      const booking = await bookings.findForCustomer(bookingId, customerId);
+      if (!booking) throw bookingNotFound();
+
+      const latestPayment = await payments.findLatestForBooking(
+        booking._id,
+        customerId,
+      );
+      const paymentStatus = latestPayment?.paymentStatus === 'paid'
+        ? 'paid'
+        : booking.paymentStatus;
+      return {
+        bookingId: String(booking._id),
+        bookingStatus: booking.bookingStatus,
+        paymentStatus,
+        eligibleForPayment: booking.bookingStatus === 'completed'
+          && paymentStatus === 'due',
+        latestPayment,
+      };
+    },
+
+    async handleWebhook(rawBody, signature) {
+      if (!webhookSecret) throw webhookConfigurationError();
+      if (!Buffer.isBuffer(rawBody) || !signature) {
+        throw invalidWebhookSignature();
+      }
+
+      const stripe = stripeClientFactory();
+      let event;
+      try {
+        event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+      } catch {
+        throw invalidWebhookSignature();
+      }
+
+      const eventType = event?.type;
+      if (
+        !successfulWebhookEvents.has(eventType)
+        && !failedWebhookEventStatuses.has(eventType)
+      ) {
+        return { received: true, processed: false };
+      }
+
+      const session = event.data?.object;
+      if (typeof session?.id !== 'string') throw invalidWebhookSession();
+
+      const payment = await payments.findByStripeSessionId(session.id);
+      if (!payment) throw invalidWebhookSession();
+
+      const booking = await bookings.findById(payment.bookingId);
+      if (!booking) throw invalidWebhookSession();
+      verifyWebhookSession(payment, booking, session);
+
+      if (successfulWebhookEvents.has(eventType)) {
+        if (session.payment_status !== 'paid' || payment.status === 'refunded') {
+          return { received: true, processed: false };
+        }
+
+        let isPaid = payment.status === 'paid';
+        let processed = false;
+        if (!isPaid) {
+          const paymentIntentId = typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : session.payment_intent?.id;
+          const updatedPayment = await payments.markPaidForSession(
+            session.id,
+            new Date(),
+            paymentIntentId,
+          );
+          isPaid = Boolean(updatedPayment);
+          processed = isPaid;
+          if (!isPaid) {
+            const latestPayment = await payments.findByStripeSessionId(session.id);
+            isPaid = latestPayment?.status === 'paid';
+          }
+        }
+        if (!isPaid) return { received: true, processed: false };
+
+        if (booking.paymentStatus !== 'paid') {
+          const updatedBooking = await bookings.markPaidIfCompleted(payment.bookingId);
+          if (updatedBooking) {
+            processed = true;
+          } else {
+            const latestBooking = await bookings.findById(payment.bookingId);
+            if (latestBooking?.paymentStatus !== 'paid') {
+              throw new AppError(
+                'The completed booking could not be updated after payment verification.',
+                500,
+                'PAYMENT_BOOKING_UPDATE_FAILED',
+              );
+            }
+          }
+        }
+        return { received: true, processed };
+      }
+
+      const updatedPayment = await payments.updatePendingStatusForSession(
+        session.id,
+        failedWebhookEventStatuses.get(eventType),
+      );
+      return { received: true, processed: Boolean(updatedPayment) };
     },
   };
 }

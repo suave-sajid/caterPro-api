@@ -3,15 +3,23 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const optionalNonEmptyString = z.preprocess(
+  (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.string().trim().min(1).optional(),
+);
+const optionalHttpUrl = z.preprocess(
+  (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.string().trim().url()
+    .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
+    .optional(),
+);
+
 const envSchema = z.object({
   MONGODB_URI: z.string().trim().min(1),
-  STRIPE_SECRET_KEY: z.string().trim().min(1).optional(),
-  STRIPE_CHECKOUT_SUCCESS_URL: z.string().trim().url()
-    .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
-    .optional(),
-  STRIPE_CHECKOUT_CANCEL_URL: z.string().trim().url()
-    .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
-    .optional(),
+  STRIPE_SECRET_KEY: optionalNonEmptyString,
+  STRIPE_WEBHOOK_SECRET: optionalNonEmptyString,
+  STRIPE_CHECKOUT_SUCCESS_URL: optionalHttpUrl,
+  STRIPE_CHECKOUT_CANCEL_URL: optionalHttpUrl,
   BETTER_AUTH_URL: z.string().trim().url()
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
     .default('http://localhost:3000'),
@@ -58,6 +66,7 @@ export function parseConfig(source) {
     port: env.PORT,
     mongoUri: env.MONGODB_URI,
     stripeSecretKey: env.STRIPE_SECRET_KEY,
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
     stripeCheckoutSuccessUrl: env.STRIPE_CHECKOUT_SUCCESS_URL,
     stripeCheckoutCancelUrl: env.STRIPE_CHECKOUT_CANCEL_URL,
     betterAuthUrl: new URL(env.BETTER_AUTH_URL).origin,

@@ -11,6 +11,12 @@ import {
   buildCustomerBookingCountPipeline,
   buildCustomerBookingHistoryPipeline,
   buildCustomerDashboardPipeline,
+  buildManagerBookingDetailsPipeline,
+  buildManagerBookingFilter,
+  buildManagerBookingListPipeline,
+  buildManagerEventDetailsPipeline,
+  buildManagerEventFilter,
+  buildManagerEventListPipeline,
   createBookingRepository,
 } from '../src/modules/bookings/booking.repository.js';
 
@@ -353,4 +359,244 @@ test('customer dashboard returns zero counts and no recent bookings when empty',
     totalAmountPaid: 0,
     recentBookings: [],
   });
+});
+
+test('manager booking filters always scope manager and apply customer, status, and date criteria', () => {
+  const filters = {
+    bookingStatus: 'pending',
+    customerIds: ['customer-1'],
+    eventDateFrom: new Date('2027-01-01T00:00:00.000Z'),
+    eventDateTo: new Date('2027-12-31T23:59:59.999Z'),
+  };
+  assert.deepEqual(buildManagerBookingFilter('manager-1', filters), {
+    managerId: 'manager-1',
+    bookingStatus: 'pending',
+    customerId: { $in: ['customer-1'] },
+    eventDate: {
+      $gte: filters.eventDateFrom,
+      $lte: filters.eventDateTo,
+    },
+  });
+  assert.deepEqual(buildManagerBookingFilter('manager-1', {
+    customerIds: [],
+  }), {
+    managerId: 'manager-1',
+    customerId: { $in: [] },
+  });
+});
+
+test('manager booking listing paginates scoped records and joins their package details', async () => {
+  const filters = {
+    page: 2,
+    limit: 5,
+    bookingStatus: 'confirmed',
+    customerIds: ['customer-1'],
+  };
+  const returnedBooking = {
+    id: bookingId,
+    customer: { id: 'customer-1', name: 'Taylor Example' },
+    package: { id: 'package-1', name: 'Buffet', images: [] },
+    bookingStatus: 'confirmed',
+  };
+  const expectedPipeline = buildManagerBookingListPipeline(
+    'manager-1',
+    filters,
+    { packageCollectionName: 'packages' },
+  );
+  const calls = [];
+  const repository = createBookingRepository({
+    bookingModel: {
+      async aggregate(pipeline) {
+        calls.push(['aggregate', pipeline]);
+        return [returnedBooking];
+      },
+      async countDocuments(filter) {
+        calls.push(['countDocuments', filter]);
+        return 6;
+      },
+    },
+    packages: { collection: { name: 'packages' } },
+  });
+
+  assert.deepEqual(await repository.listForManager('manager-1', filters), {
+    items: [returnedBooking],
+    pagination: { totalCount: 6, currentPage: 2, totalPages: 2, pageSize: 5 },
+  });
+  assert.deepEqual(calls, [
+    ['aggregate', expectedPipeline],
+    ['countDocuments', buildManagerBookingFilter('manager-1', filters)],
+  ]);
+  assert.deepEqual(expectedPipeline.slice(0, 4), [
+    { $match: buildManagerBookingFilter('manager-1', filters) },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $skip: 5 },
+    { $limit: 5 },
+  ]);
+  const packageLookup = expectedPipeline.find((stage) => stage.$lookup?.from === 'packages').$lookup;
+  assert.deepEqual(packageLookup.pipeline[0].$match.$expr.$and, [
+    { $eq: ['$_id', '$$packageId'] },
+    { $eq: ['$managerId', '$$bookingManagerId'] },
+  ]);
+  assert.equal('menuItems' in expectedPipeline.at(-1).$project.package.$cond[1], false);
+});
+
+test('manager booking details are queried by booking ID and authenticated manager ID', async () => {
+  let actualPipeline;
+  const details = { id: bookingId, package: { menuItems: [] } };
+  const repository = createBookingRepository({
+    bookingModel: {
+      async aggregate(pipeline) {
+        actualPipeline = pipeline;
+        return [details];
+      },
+    },
+    packages: { collection: { name: 'packages' } },
+  });
+
+  assert.deepEqual(await repository.findManagerDetails(bookingId, 'manager-1'), details);
+  assert.deepEqual(actualPipeline, buildManagerBookingDetailsPipeline(
+    bookingId,
+    'manager-1',
+    { packageCollectionName: 'packages' },
+  ));
+  assert.equal(actualPipeline[0].$match._id.toString(), bookingId);
+  assert.equal(actualPipeline[0].$match.managerId, 'manager-1');
+  assert.equal(
+    actualPipeline.at(-1).$project.package.$cond[1].menuItems,
+    '$package.menuItems',
+  );
+});
+
+test('manager event filter scopes ownership and applies status, date, and safe search matches', () => {
+  const filters = {
+    eventStatus: 'preparation',
+    eventDateFrom: new Date('2027-01-01T00:00:00.000Z'),
+    eventDateTo: new Date('2027-12-31T23:59:59.999Z'),
+  };
+  const filter = buildManagerEventFilter('manager-1', filters, {
+    customerIds: ['customer-1'],
+    packageIds: [bookingId],
+    search: 'Hall.*',
+  });
+
+  assert.equal(filter.managerId, 'manager-1');
+  assert.deepEqual(filter.bookingStatus, { $in: ['confirmed', 'completed'] });
+  assert.deepEqual(filter.$expr, {
+    $eq: [
+      { $ifNull: ['$eventStatus', '$bookingStatus'] },
+      'preparation',
+    ],
+  });
+  assert.deepEqual(filter.eventDate, {
+    $gte: filters.eventDateFrom,
+    $lte: filters.eventDateTo,
+  });
+  assert.deepEqual(filter.$or.slice(0, 2), [
+    { customerId: { $in: ['customer-1'] } },
+    { packageId: { $in: [bookingId] } },
+  ]);
+  assert.equal(filter.$or[2].eventLocation.source, 'Hall\\.\\*');
+  assert.deepEqual(
+    buildManagerEventFilter('manager-1', {}).$expr,
+    {
+      $in: [
+        { $ifNull: ['$eventStatus', '$bookingStatus'] },
+        ['confirmed', 'preparation', 'in_progress'],
+      ],
+    },
+  );
+});
+
+test('manager event list uses authenticated owner, filters, pagination, and related details', async () => {
+  const filters = { page: 2, limit: 5, eventStatus: 'in_progress' };
+  const searchMatches = {
+    customerIds: ['customer-1'],
+    packageIds: ['package-1'],
+    search: 'Hall',
+  };
+  const item = { id: bookingId, eventStatus: 'in_progress' };
+  const expectedPipeline = buildManagerEventListPipeline(
+    'manager-1',
+    filters,
+    searchMatches,
+    { packageCollectionName: 'packages' },
+  );
+  const calls = [];
+  const repository = createBookingRepository({
+    bookingModel: {
+      async aggregate(pipeline) {
+        calls.push(['aggregate', pipeline]);
+        return [item];
+      },
+      async countDocuments(filter) {
+        calls.push(['countDocuments', filter]);
+        return 7;
+      },
+    },
+    packages: { collection: { name: 'packages' } },
+  });
+
+  assert.deepEqual(await repository.listManagerEvents('manager-1', filters, searchMatches), {
+    items: [item],
+    pagination: { totalCount: 7, currentPage: 2, totalPages: 2, pageSize: 5 },
+  });
+  assert.deepEqual(calls, [
+    ['aggregate', expectedPipeline],
+    ['countDocuments', buildManagerEventFilter('manager-1', filters, searchMatches)],
+  ]);
+  assert.deepEqual(expectedPipeline.slice(0, 4), [
+    { $match: buildManagerEventFilter('manager-1', filters, searchMatches) },
+    { $sort: { eventDate: 1, _id: 1 } },
+    { $skip: 5 },
+    { $limit: 5 },
+  ]);
+  assert.deepEqual(
+    expectedPipeline.at(-1).$project.eventStatus,
+    { $ifNull: ['$eventStatus', '$bookingStatus'] },
+  );
+});
+
+test('manager event details and progress updates remain manager-scoped and conditional', async () => {
+  const event = { id: bookingId, eventStatus: 'confirmed' };
+  let pipeline;
+  const calls = [];
+  const repository = createBookingRepository({
+    bookingModel: {
+      async aggregate(actualPipeline) {
+        pipeline = actualPipeline;
+        return [event];
+      },
+      findOneAndUpdate(filter, update, options) {
+        calls.push([filter, update, options]);
+        return { lean: async () => event };
+      },
+    },
+    packages: { collection: { name: 'packages' } },
+  });
+
+  assert.deepEqual(await repository.findManagerEventDetails(bookingId, 'manager-1'), event);
+  assert.deepEqual(pipeline, buildManagerEventDetailsPipeline(
+    bookingId,
+    'manager-1',
+    { packageCollectionName: 'packages' },
+  ));
+  assert.equal(pipeline[0].$match._id.toString(), bookingId);
+  assert.equal(pipeline[0].$match.managerId, 'manager-1');
+  assert.equal(pipeline.at(-1).$project.package.$cond[1].menuItems, '$package.menuItems');
+
+  const updated = await repository.updateEventProgress(
+    bookingId,
+    'manager-1',
+    'confirmed',
+    { eventStatus: 'preparation' },
+  );
+  assert.deepEqual(updated, event);
+  assert.equal(calls[0][0].managerId, 'manager-1');
+  assert.equal(calls[0][0].bookingStatus, 'confirmed');
+  assert.deepEqual(calls[0][0].$or, [
+    { eventStatus: 'confirmed' },
+    { eventStatus: { $exists: false } },
+  ]);
+  assert.deepEqual(calls[0][1].$set, { eventStatus: 'preparation' });
+  assert.deepEqual(calls[0][2], { new: true, runValidators: true });
 });

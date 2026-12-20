@@ -35,6 +35,51 @@ export const createBookingSchema = z.object({
 
 export const bookingListQuerySchema = z.object(paginationFields).strict();
 
+const managerEventDateFrom = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a valid calendar date.')
+  .refine(hasValidCalendarDate, 'Must be a valid calendar date.')
+  .transform((value) => new Date(`${value}T00:00:00.000Z`));
+const managerEventDateTo = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a valid calendar date.')
+  .refine(hasValidCalendarDate, 'Must be a valid calendar date.')
+  .transform((value) => new Date(`${value}T23:59:59.999Z`));
+
+export const managerBookingQuerySchema = z.object({
+  ...paginationFields,
+  search: z.string().trim().min(1).max(100).optional(),
+  bookingStatus: z.enum(['pending', 'confirmed', 'rejected', 'completed', 'cancelled']).optional(),
+  eventDateFrom: managerEventDateFrom.optional(),
+  eventDateTo: managerEventDateTo.optional(),
+}).strict().refine(
+  ({ eventDateFrom, eventDateTo }) => !eventDateFrom
+    || !eventDateTo
+    || eventDateFrom <= eventDateTo,
+  {
+    path: ['eventDateTo'],
+    message: 'eventDateTo must be on or after eventDateFrom.',
+  },
+);
+
+export const managerEventQuerySchema = z.object({
+  ...paginationFields,
+  search: z.string().trim().min(1).max(100).optional(),
+  eventStatus: z.enum(['confirmed', 'preparation', 'in_progress', 'completed']).optional(),
+  eventDateFrom: managerEventDateFrom.optional(),
+  eventDateTo: managerEventDateTo.optional(),
+}).strict().refine(
+  ({ eventDateFrom, eventDateTo }) => !eventDateFrom
+    || !eventDateTo
+    || eventDateFrom <= eventDateTo,
+  {
+    path: ['eventDateTo'],
+    message: 'eventDateTo must be on or after eventDateFrom.',
+  },
+);
+
+export const updateEventProgressSchema = z.object({
+  eventStatus: z.enum(['preparation', 'in_progress', 'completed']),
+}).strict();
+
 export const adminBookingQuerySchema = z.object({
   ...paginationFields,
   managerId: z.string().trim().min(1).max(128).optional(),

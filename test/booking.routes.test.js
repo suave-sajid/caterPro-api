@@ -41,6 +41,10 @@ function createService() {
     'getMineById',
     'cancel',
     'listReceived',
+    'getReceivedById',
+    'listEvents',
+    'getEventById',
+    'updateEventProgress',
     'confirm',
     'reject',
     'complete',
@@ -86,6 +90,10 @@ test('booking customer, manager, and admin routes invoke their scoped operations
 
       response = await fetch(`${url}/received`);
       assert.equal(response.status, 403);
+      response = await fetch(`${url}/received/${bookingId}`);
+      assert.equal(response.status, 403);
+      response = await fetch(`${url}/events`);
+      assert.equal(response.status, 403);
       response = await fetch(`${url}/admin`);
       assert.equal(response.status, 403);
     },
@@ -103,6 +111,40 @@ test('booking customer, manager, and admin routes invoke their scoped operations
         });
         assert.equal(response.status, 200);
       }
+      const filtered = await fetch(
+        `${url}/received?search=Taylor&bookingStatus=pending&eventDateFrom=2027-01-01&eventDateTo=2027-12-31&page=2&limit=5`,
+      );
+      assert.equal(filtered.status, 200);
+      const filteredQuery = calls.find(
+        ([method, query]) => method === 'listReceived' && query.search === 'Taylor',
+      )[1];
+      assert.equal(filteredQuery.search, 'Taylor');
+      assert.equal(filteredQuery.bookingStatus, 'pending');
+      assert.ok(filteredQuery.eventDateFrom instanceof Date);
+      assert.ok(filteredQuery.eventDateTo instanceof Date);
+      assert.equal(filteredQuery.page, 2);
+      const details = await fetch(`${url}/received/${bookingId}`);
+      assert.equal(details.status, 200);
+      const events = await fetch(
+        `${url}/events?search=Taylor&eventStatus=preparation&eventDateFrom=2027-01-01&eventDateTo=2027-12-31&page=2&limit=5`,
+      );
+      assert.equal(events.status, 200);
+      const eventsQuery = calls.find(([method]) => method === 'listEvents')[1];
+      assert.equal(eventsQuery.search, 'Taylor');
+      assert.equal(eventsQuery.eventStatus, 'preparation');
+      assert.ok(eventsQuery.eventDateFrom instanceof Date);
+      assert.ok(eventsQuery.eventDateTo instanceof Date);
+      assert.equal(eventsQuery.page, 2);
+      const eventDetails = await fetch(`${url}/events/${bookingId}`);
+      assert.equal(eventDetails.status, 200);
+      const progress = await fetch(`${url}/events/${bookingId}/progress`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventStatus: 'in_progress' }),
+      });
+      assert.equal(progress.status, 200);
+      const spoofedManager = await fetch(`${url}/received?managerId=manager-2`);
+      assert.equal(spoofedManager.status, 400);
       const forbidden = await fetch(`${url}/mine`);
       assert.equal(forbidden.status, 403);
     },
@@ -137,6 +179,9 @@ test('booking customer, manager, and admin routes invoke their scoped operations
 
   assert.equal(calls.filter(([method]) => method === 'create')[0][2], 'customer-1');
   assert.equal(calls.filter(([method]) => method === 'listReceived')[0][2], 'manager-1');
+  assert.equal(calls.find(([method]) => method === 'getReceivedById')[1], bookingId);
+  assert.equal(calls.find(([method]) => method === 'getEventById')[1], bookingId);
+  assert.equal(calls.find(([method]) => method === 'updateEventProgress')[3], 'in_progress');
   assert.equal(calls.filter(([method]) => method === 'confirm')[0][2], 'manager-1');
   assert.equal(calls.filter(([method]) => method === 'listAdmin')[0][1].page, 2);
 });
