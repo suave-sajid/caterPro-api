@@ -1,7 +1,9 @@
 import AppError from '../../utils/AppError.js';
 import categoryRepository from '../categories/category.repository.js';
 import packageRepository from '../packages/package.repository.js';
-import notificationService from '../notifications/notification.service.js';
+import notificationService, {
+  notifyWithoutBlocking,
+} from '../notifications/notification.service.js';
 import userRepository from '../users/user.repository.js';
 import bookingRepository from './booking.repository.js';
 
@@ -54,6 +56,7 @@ export function createBookingService({
   categories = categoryRepository,
   users = userRepository,
   notifications = notificationService,
+  logger = console,
 } = {}) {
   async function transitionForManager(id, managerId, currentStatus, changes) {
     const booking = await bookings.findForManager(id, managerId);
@@ -68,9 +71,17 @@ export function createBookingService({
     );
     if (!updated) throw invalidTransition();
     if (changes.bookingStatus === 'confirmed') {
-      await notifications.notifyBookingConfirmed(updated);
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyBookingConfirmed(value),
+        updated,
+        logger,
+      );
     } else if (changes.bookingStatus === 'rejected') {
-      await notifications.notifyBookingRejected(updated);
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyBookingRejected(value),
+        updated,
+        logger,
+      );
     }
     return updated;
   }
@@ -97,9 +108,11 @@ export function createBookingService({
       changes,
     );
     if (!updated) throw invalidTransition();
-    if (nextEventStatus === 'completed') {
-      await notifications.notifyEventProgressUpdated(updated);
-    }
+    await notifyWithoutBlocking(
+      (value) => notifications.notifyEventProgressUpdated(value),
+      updated,
+      logger,
+    );
     return managerBookingView(updated);
   }
 
@@ -131,7 +144,7 @@ export function createBookingService({
         );
       }
 
-      return bookings.create({
+      const booking = await bookings.create({
         customerId,
         managerId: cateringPackage.managerId,
         packageId: cateringPackage._id,
@@ -143,6 +156,12 @@ export function createBookingService({
         bookingStatus: 'pending',
         paymentStatus: 'not_due',
       });
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyBookingSubmitted(value),
+        booking,
+        logger,
+      );
+      return booking;
     },
 
     listMine(query, customerId) {
@@ -176,6 +195,11 @@ export function createBookingService({
         new Date(),
       );
       if (!cancelled) throw invalidTransition();
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyBookingCancelled(value),
+        cancelled,
+        logger,
+      );
       return cancelled;
     },
 

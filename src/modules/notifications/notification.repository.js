@@ -9,9 +9,28 @@ function buildPagination(totalCount, page, limit) {
   };
 }
 
+export function buildNotificationRecipientFilter(recipientRole, recipientId) {
+  const currentRecipient = { recipientRole, recipientId };
+  if (recipientRole !== 'customer') return currentRecipient;
+
+  return {
+    $or: [
+      currentRecipient,
+      { customerId: recipientId, recipientRole: { $exists: false } },
+    ],
+  };
+}
+
+function withRecipient(filter, recipientRole, recipientId) {
+  return {
+    ...filter,
+    ...buildNotificationRecipientFilter(recipientRole, recipientId),
+  };
+}
+
 export default {
-  async listForCustomer(customerId, { page, limit }) {
-    const filter = { customerId };
+  async listForRecipient(recipientRole, recipientId, { page, limit }) {
+    const filter = buildNotificationRecipientFilter(recipientRole, recipientId);
     const [items, totalCount] = await Promise.all([
       Notification.find(filter)
         .sort({ createdAt: -1, _id: -1 })
@@ -27,10 +46,26 @@ export default {
     };
   },
 
+  listForCustomer(customerId, query) {
+    return this.listForRecipient('customer', customerId, query);
+  },
+
+  countUnreadForRecipient(recipientRole, recipientId) {
+    return Notification.countDocuments({
+      ...buildNotificationRecipientFilter(recipientRole, recipientId),
+      isRead: false,
+    });
+  },
+
+  countUnreadForCustomer(customerId) {
+    return this.countUnreadForRecipient('customer', customerId);
+  },
+
   createIfAbsent(data) {
     return Notification.findOneAndUpdate({
-      bookingId: data.bookingId,
-      type: data.type,
+      recipientRole: data.recipientRole,
+      recipientId: data.recipientId,
+      eventKey: data.eventKey,
     }, {
       $setOnInsert: data,
     }, {
@@ -40,10 +75,10 @@ export default {
     }).lean();
   },
 
-  markAsRead(id, customerId) {
+  markAsRead(id, recipientRole, recipientId) {
     return Notification.findOneAndUpdate({
       _id: id,
-      customerId,
+      ...buildNotificationRecipientFilter(recipientRole, recipientId),
     }, {
       $set: {
         isRead: true,
@@ -55,9 +90,9 @@ export default {
     }).lean();
   },
 
-  async markAllAsRead(customerId) {
+  async markAllAsRead(recipientRole, recipientId) {
     const result = await Notification.updateMany({
-      customerId,
+      ...buildNotificationRecipientFilter(recipientRole, recipientId),
       isRead: false,
     }, {
       $set: {
@@ -66,5 +101,15 @@ export default {
       },
     });
     return { updatedCount: result.modifiedCount };
+  },
+
+  deleteForRecipient(id, recipientRole, recipientId) {
+    return Notification.deleteOne(
+      withRecipient({ _id: id }, recipientRole, recipientId),
+    );
+  },
+
+  deleteForCustomer(id, customerId) {
+    return this.deleteForRecipient(id, 'customer', customerId);
   },
 };

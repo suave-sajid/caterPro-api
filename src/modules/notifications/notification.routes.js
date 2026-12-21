@@ -14,17 +14,40 @@ export function createNotificationRouter({
 } = {}) {
   const router = express.Router();
 
-  router.use(authenticate, authorize('customer'));
+  function authorizeRecipient(req, res, next) {
+    const role = String(req.authUser?.role || '').trim().toLowerCase();
+    const isManager = [
+      'catering manager',
+      'catering-manager',
+      'catering_manager',
+      'cateringmanager',
+      'manager',
+    ].includes(role);
+    const requiredRole = role === 'admin'
+      ? 'admin'
+      : isManager
+        ? 'catering-manager'
+        : 'customer';
+    return authorize(requiredRole)(req, res, next);
+  }
+
+  router.use(authenticate, authorizeRecipient);
   router.get(
     '/',
     validateRequest(notificationListQuerySchema, 'query'),
     controller.listMine,
   );
+  router.get('/unread-count', controller.unreadCount);
   router.patch('/read-all', controller.markAllAsRead);
   router.patch(
     '/:id/read',
     validateRequest(notificationIdParamsSchema, 'params'),
     controller.markAsRead,
+  );
+  router.delete(
+    '/:id',
+    validateRequest(notificationIdParamsSchema, 'params'),
+    controller.deleteMine,
   );
 
   return router;

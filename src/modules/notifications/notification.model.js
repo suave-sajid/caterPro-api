@@ -1,22 +1,46 @@
 import mongoose from 'mongoose';
 
 const notificationSchema = new mongoose.Schema({
-  customerId: {
+  recipientId: {
     type: String,
     required: true,
+  },
+  recipientRole: {
+    type: String,
+    enum: ['customer', 'catering-manager', 'admin'],
+    required: true,
+  },
+  eventKey: {
+    type: String,
+    required: true,
+  },
+  customerId: {
+    type: String,
   },
   bookingId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Booking',
-    required: true,
+  },
+  applicationId: {
+    type: String,
   },
   type: {
     type: String,
     enum: [
+      'booking_submitted',
       'booking_confirmed',
       'booking_rejected',
+      'booking_cancelled',
+      'event_preparation_started',
+      'event_in_progress',
+      'event_completed',
       'event_progress_updated',
       'payment_successful',
+      'payment_failed',
+      'payment_expired',
+      'manager_application_submitted',
+      'manager_application_approved',
+      'manager_application_rejected',
     ],
     required: true,
   },
@@ -39,8 +63,14 @@ const notificationSchema = new mongoose.Schema({
   versionKey: false,
 });
 
-notificationSchema.index({ customerId: 1, createdAt: -1 });
-notificationSchema.index({ bookingId: 1, type: 1 }, { unique: true });
+notificationSchema.index({ recipientRole: 1, recipientId: 1, createdAt: -1 });
+notificationSchema.index(
+  { recipientRole: 1, recipientId: 1, eventKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { eventKey: { $type: 'string' } },
+  },
+);
 
 export default mongoose.models.Notification
   || mongoose.model('Notification', notificationSchema);

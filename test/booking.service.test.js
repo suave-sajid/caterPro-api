@@ -11,6 +11,7 @@ function createHarness({
   eventDate = new Date(Date.now() + 86400000),
   packageStatus = 'published',
   activeCategory = true,
+  notificationOverrides = {},
 } = {}) {
   const calls = [];
   const notificationCalls = [];
@@ -164,19 +165,32 @@ function createHarness({
     },
   };
   const notifications = {
+    async notifyBookingSubmitted(data) {
+      notificationCalls.push(['submitted', data]);
+    },
     async notifyBookingConfirmed(data) {
       notificationCalls.push(['confirmed', data]);
     },
     async notifyBookingRejected(data) {
       notificationCalls.push(['rejected', data]);
     },
+    async notifyBookingCancelled(data) {
+      notificationCalls.push(['cancelled', data]);
+    },
     async notifyEventProgressUpdated(data) {
       notificationCalls.push(['progress', data]);
     },
+    ...notificationOverrides,
   };
 
   return {
-    service: createBookingService({ bookings, packages, categories, notifications }),
+    service: createBookingService({
+      bookings,
+      packages,
+      categories,
+      notifications,
+      logger: { error() {} },
+    }),
     calls,
     booking,
     notificationCalls,
@@ -192,7 +206,7 @@ const bookingInput = {
 };
 
 test('booking creation derives ownership, manager, and total price from trusted records', async () => {
-  const { service, calls } = createHarness();
+  const { service, calls, notificationCalls } = createHarness();
   const result = await service.create({
     ...bookingInput,
     customerId: 'spoofed-customer',
@@ -219,6 +233,20 @@ test('booking creation derives ownership, manager, and total price from trusted 
     bookingStatus: 'pending',
     paymentStatus: 'not_due',
   });
+  assert.deepEqual(notificationCalls.map(([type]) => type), ['submitted']);
+  assert.equal(notificationCalls[0][1].customerId, 'customer-1');
+});
+
+test('notification persistence failures do not fail booking submission', async () => {
+  const { service } = createHarness({
+    notificationOverrides: {
+      async notifyBookingSubmitted() {
+        throw new Error('notification storage unavailable');
+      },
+    },
+  });
+  const booking = await service.create(bookingInput, 'customer-1');
+  assert.equal(booking.bookingStatus, 'pending');
 });
 
 test('booking creation rejects unavailable packages, too few guests, and past event dates', async () => {
@@ -247,8 +275,8 @@ test('booking creation rejects unavailable packages, too few guests, and past ev
   );
 });
 
-test('customer reads and cancellations are scoped to their own eligible bookings', async () => {
-  const { service, calls } = createHarness();
+test('customer reads and cancellations are scoped and notify business recipients', async () => {
+  const { service, calls, notificationCalls } = createHarness();
   await service.listMine({ page: 2, limit: 5 }, 'customer-1');
   await service.getMineById(bookingId, 'customer-1');
   await service.listUpcomingMine({ limit: 3 }, 'customer-1');
@@ -268,6 +296,7 @@ test('customer reads and cancellations are scoped to their own eligible bookings
   );
   assert.equal(calls.find(([name]) => name === 'cancelForCustomer')[2], 'customer-1');
   assert.equal(calls.find(([name]) => name === 'cancelForCustomer')[3] instanceof Date, true);
+  assert.deepEqual(notificationCalls.map(([type]) => type), ['cancelled']);
 
   await assert.rejects(
     service.getMineById(bookingId, 'customer-2'),
@@ -336,7 +365,12 @@ test('only pending bookings can be confirmed or rejected; completion makes payme
   const pending = createHarness();
   await pending.service.reject(bookingId, 'manager-1');
   assert.equal(pending.calls.at(-1)[4].bookingStatus, 'rejected');
-  assert.deepEqual(notificationCalls.map(([type]) => type), ['confirmed', 'progress']);
+  assert.deepEqual(notificationCalls.map(([type]) => type), [
+    'confirmed',
+    'progress',
+    'progress',
+    'progress',
+  ]);
   assert.deepEqual(pending.notificationCalls.map(([type]) => type), ['rejected']);
 
   await assert.rejects(

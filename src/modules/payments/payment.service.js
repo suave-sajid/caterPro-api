@@ -2,6 +2,9 @@ import config from '../../config/env.js';
 import getStripeClient from '../../config/stripe.js';
 import AppError from '../../utils/AppError.js';
 import bookingRepository from '../bookings/booking.repository.js';
+import notificationService, {
+  notifyWithoutBlocking,
+} from '../notifications/notification.service.js';
 import paymentRepository from './payment.repository.js';
 
 const successfulWebhookEvents = new Set([
@@ -139,6 +142,8 @@ function verifyWebhookSession(payment, booking, session) {
 export function createPaymentService({
   bookings = bookingRepository,
   payments = paymentRepository,
+  notifications = notificationService,
+  logger = console,
   stripeClientFactory = getStripeClient,
   successUrl = config.stripeCheckoutSuccessUrl,
   cancelUrl = config.stripeCheckoutCancelUrl,
@@ -354,10 +359,12 @@ export function createPaymentService({
         }
         if (!isPaid) return { received: true, processed: false };
 
+        let paidBooking = booking;
         if (booking.paymentStatus !== 'paid') {
           const updatedBooking = await bookings.markPaidIfCompleted(payment.bookingId);
           if (updatedBooking) {
             processed = true;
+            paidBooking = updatedBooking;
           } else {
             const latestBooking = await bookings.findById(payment.bookingId);
             if (latestBooking?.paymentStatus !== 'paid') {
@@ -367,8 +374,14 @@ export function createPaymentService({
                 'PAYMENT_BOOKING_UPDATE_FAILED',
               );
             }
+            paidBooking = latestBooking;
           }
         }
+        await notifyWithoutBlocking(
+          (value) => notifications.notifyPaymentSuccessful(value),
+          { ...paidBooking, paymentStatus: 'paid' },
+          logger,
+        );
         return { received: true, processed };
       }
 
@@ -376,6 +389,17 @@ export function createPaymentService({
         session.id,
         failedWebhookEventStatuses.get(eventType),
       );
+      if (updatedPayment) {
+        await notifyWithoutBlocking(
+          (value) => notifications.notifyPaymentIssue(
+            value,
+            updatedPayment.status,
+            updatedPayment._id,
+          ),
+          booking,
+          logger,
+        );
+      }
       return { received: true, processed: Boolean(updatedPayment) };
     },
   };

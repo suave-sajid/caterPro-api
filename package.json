@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "migrate:notification-recipients": "node scripts/migrateNotificationRecipients.js",
     "test": "node --import ./scripts/loadTestEnv.js --test"
   },
   "engines": {

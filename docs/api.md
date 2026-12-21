@@ -536,17 +536,43 @@ Authorization: Bearer <Better Auth JWT>
 
 Profile changes cannot update email, role, account status, or other protected Better Auth fields. Profile images accept HTTP(S) URLs or PNG/JPEG/WebP base64 data URLs; `null` clears the image. Phone number and address are customer profile fields stored alongside the Better Auth user record.
 
-## Customer notifications
+## In-app notifications
 
-All routes in this section require a Customer JWT and operate only on that customer's notifications.
+All routes require an authenticated Customer, Catering Manager, or Admin JWT. Reads, unread counts, updates, and deletes are scoped to the authenticated recipient; managers cannot read another manager's notifications.
 
 | Method | Path | Behavior |
 |---|---|---|
-| GET | `/notifications` | Lists notifications, newest first, with pagination |
+| GET | `/notifications` | Lists the authenticated recipient's notifications, newest first, with pagination |
+| GET | `/notifications/unread-count` | Returns the authenticated recipient's unread notification count |
 | PATCH | `/notifications/:id/read` | Marks one owned notification as read |
-| PATCH | `/notifications/read-all` | Marks all of the customer's unread notifications as read |
+| PATCH | `/notifications/read-all` | Marks all of the authenticated recipient's unread notifications as read |
+| DELETE | `/notifications/:id` | Deletes one owned notification |
 
-Notification lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`). A notification contains its booking ID, type, message, read state, and timestamps. Notifications are generated for booking confirmation, rejection, and completion (used as the available event-progress update). The notification service also exposes a guarded internal payment-success hook, which only accepts a completed booking whose payment status is already `paid`. The Stripe webhook updates payment and booking records but does not yet invoke this notification hook.
+Notification lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`). Records include recipient role, type, message, optional booking/application IDs, read state, and timestamps. Customers receive booking and event updates plus verified payment confirmation. Managers receive new booking requests, customer cancellations, event status changes, and verified payment confirmation. Admins receive manager applications, customer cancellations, and failed or expired checkout alerts. These are event-driven in-app notices; no scheduled reminder, email, or push delivery is configured. Notifications are idempotent per recipient and event, and persistence is best-effort so it does not fail a booking or payment operation.
+
+## Manager applications
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| GET | `/manager-applications/mine` | Customer or Catering Manager | Gets the authenticated user's application status |
+| POST | `/manager-applications` | Customer | Submits business details for manager review |
+| GET | `/manager-applications/admin?page=1&limit=20` | Admin | Lists pending applications; optional `search` matches applicant or business details |
+| PATCH | `/manager-applications/admin/:userId` | Admin | Approves or rejects an application |
+
+Submission body:
+
+```json
+{
+  "businessName": "Maple Catering",
+  "businessDescription": "Seasonal event catering.",
+  "businessContactNumber": "+880 1712 345678",
+  "businessAddress": "Dhaka, Bangladesh"
+}
+```
+
+Decision body: `{ "decision": "approved" }` or `{ "decision": "rejected" }`. The API uses the authenticated customer ID on submission. Approval promotes that same Better Auth user and copies the reviewed business details into the existing manager profile fields; rejection leaves the user as a customer and allows a later resubmission. Admins and applicants receive in-app notifications on application submission and decision.
+
+Before deploying the expanded notification schema, stop old API writers and run `npm run migrate:notification-recipients` once. The migration backfills existing customer notifications, removes the old booking/type unique index, and creates recipient/event and manager-application queue indexes.
 
 ## Common status codes
 

@@ -113,9 +113,21 @@ function createHarness({
       return { ...booking };
     },
   };
+  const notificationCalls = [];
+  const paymentIssueCalls = [];
+  const notifications = {
+    async notifyPaymentSuccessful(value) {
+      notificationCalls.push(value);
+    },
+    async notifyPaymentIssue(value, status, id) {
+      paymentIssueCalls.push([value, status, id]);
+    },
+  };
   const service = createPaymentService({
     bookings,
     payments,
+    notifications,
+    logger: { error() {} },
     stripeClientFactory: () => stripe,
     webhookSecret,
   });
@@ -124,6 +136,8 @@ function createHarness({
     service,
     payment,
     booking,
+    notificationCalls,
+    paymentIssueCalls,
     get paymentUpdates() {
       return paymentUpdates;
     },
@@ -160,6 +174,8 @@ test('signed paid events update payment and booking once despite duplicate deliv
   assert.equal(harness.booking.paymentStatus, 'paid');
   assert.equal(harness.paymentUpdates, 1);
   assert.equal(harness.bookingUpdates, 1);
+  assert.equal(harness.notificationCalls.length, 2);
+  assert.ok(harness.notificationCalls.every(({ paymentStatus }) => paymentStatus === 'paid'));
 });
 
 test('completed unpaid sessions stay pending and failed or expired events cannot overwrite paid', async () => {
@@ -172,6 +188,8 @@ test('completed unpaid sessions stay pending and failed or expired events cannot
     payment_status: 'unpaid',
   });
   assert.equal(harness.payment.status, 'failed');
+  assert.equal(harness.paymentIssueCalls.length, 1);
+  assert.equal(harness.paymentIssueCalls[0][1], 'failed');
 
   await harness.deliver('checkout.session.expired', { status: 'expired' });
   assert.equal(harness.payment.status, 'failed');
@@ -179,6 +197,7 @@ test('completed unpaid sessions stay pending and failed or expired events cannot
   await harness.deliver('checkout.session.async_payment_succeeded');
   assert.equal(harness.payment.status, 'paid');
   assert.equal(harness.booking.paymentStatus, 'paid');
+  assert.equal(harness.paymentIssueCalls.length, 1);
 
   await harness.deliver('checkout.session.async_payment_failed', {
     payment_status: 'unpaid',

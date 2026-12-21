@@ -36,8 +36,10 @@ test('customers can list and mark only their own notifications', async () => {
   const calls = [];
   const service = Object.fromEntries([
     'listMine',
+    'countUnread',
     'markAsRead',
     'markAllAsRead',
+    'deleteMine',
   ].map((method) => [method, async (...args) => {
     calls.push([method, ...args]);
     return { method, args };
@@ -50,25 +52,66 @@ test('customers can list and mark only their own notifications', async () => {
   await requestWithRouter(router, async (url) => {
     let response = await fetch(`${url}?page=2&limit=5`);
     assert.equal(response.status, 200);
+    response = await fetch(`${url}/unread-count`);
+    assert.equal(response.status, 200);
     response = await fetch(`${url}/${notificationId}/read`, { method: 'PATCH' });
     assert.equal(response.status, 200);
     response = await fetch(`${url}/read-all`, { method: 'PATCH' });
     assert.equal(response.status, 200);
+    response = await fetch(`${url}/${notificationId}`, { method: 'DELETE' });
+    assert.equal(response.status, 200);
   });
 
   assert.deepEqual(calls, [
-    ['listMine', { page: 2, limit: 5 }, 'customer-1'],
-    ['markAsRead', notificationId, 'customer-1'],
-    ['markAllAsRead', 'customer-1'],
+    ['listMine', { page: 2, limit: 5 }, 'customer-1', 'customer'],
+    ['countUnread', 'customer-1', 'customer'],
+    ['markAsRead', notificationId, 'customer-1', 'customer'],
+    ['markAllAsRead', 'customer-1', 'customer'],
+    ['deleteMine', notificationId, 'customer-1', 'customer'],
   ]);
 });
 
-test('notification routes reject invalid pagination and non-customer roles', async () => {
+test('notification routes scope each role to its own recipient identity', async () => {
+  const calls = [];
   const router = createNotificationRouter({
     authenticate: authenticateAs({ id: 'manager-1', role: 'manager' }),
     controller: createNotificationController({
+      async listMine(query, userId, role) {
+        calls.push([query, userId, role]);
+        return {};
+      },
+    }),
+  });
+
+  await requestWithRouter(router, async (url) => {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+  });
+  assert.deepEqual(calls, [[{ page: 1, limit: 20 }, 'manager-1', 'catering-manager']]);
+
+  const adminCalls = [];
+  const adminRouter = createNotificationRouter({
+    authenticate: authenticateAs({ id: 'admin-1', role: 'admin' }),
+    controller: createNotificationController({
+      async listMine(query, userId, role) {
+        adminCalls.push([query, userId, role]);
+        return {};
+      },
+    }),
+  });
+  await requestWithRouter(adminRouter, async (url) => {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+  });
+  assert.deepEqual(adminCalls, [[{ page: 1, limit: 20 }, 'admin-1', 'admin']]);
+});
+
+test('notification routes reject unsupported roles and invalid pagination', async () => {
+  const router = createNotificationRouter({
+    authenticate: authenticateAs({ id: 'user-1', role: 'guest' }),
+    controller: createNotificationController({
       async listMine() {
-        assert.fail('a manager must not list customer notifications');
+        assert.fail('unsupported roles must not list notifications');
       },
     }),
   });

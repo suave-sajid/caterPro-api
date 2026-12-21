@@ -39,6 +39,21 @@ const managerProfileProjection = {
   updatedAt: 1,
 };
 
+const managerApplicationProjection = {
+  _id: 1,
+  id: 1,
+  name: 1,
+  email: 1,
+  role: 1,
+  managerApplicationStatus: 1,
+  managerApplicationSubmittedAt: 1,
+  managerApplicationReviewedAt: 1,
+  managerApplicationBusinessName: 1,
+  managerApplicationBusinessDescription: 1,
+  managerApplicationBusinessContactNumber: 1,
+  managerApplicationBusinessAddress: 1,
+};
+
 const editableManagerProfileFields = [
   'name',
   'image',
@@ -106,6 +121,15 @@ export function createUserRepository({
     });
   }
 
+  function findManagerApplicationByUser(id) {
+    return getCollection().findOne({
+      ...getUserIdFilter(id),
+      managerApplicationStatus: { $in: ['pending', 'approved', 'rejected'] },
+    }, {
+      projection: managerApplicationProjection,
+    });
+  }
+
   return {
     async list({ page, limit, search, role, status }) {
       const filter = {
@@ -146,6 +170,98 @@ export function createUserRepository({
     findCustomerProfileById,
 
     findManagerProfileById,
+
+    findManagerApplicationByUser,
+
+    async submitManagerApplication(id, application) {
+      const user = await findById(id);
+      if (!user || !customerRoles.includes(user.role) || user.banned === true) return null;
+
+      const now = new Date();
+      const result = await getCollection().updateOne({
+        _id: user._id,
+        role: { $in: customerRoles, $eq: user.role },
+        managerApplicationStatus: { $ne: 'pending' },
+        banned: { $ne: true },
+      }, {
+        $set: {
+          managerApplicationStatus: 'pending',
+          managerApplicationSubmittedAt: now,
+          managerApplicationBusinessName: application.businessName,
+          managerApplicationBusinessDescription: application.businessDescription,
+          managerApplicationBusinessContactNumber: application.businessContactNumber,
+          managerApplicationBusinessAddress: application.businessAddress,
+          updatedAt: now,
+        },
+        $unset: {
+          managerApplicationReviewedAt: '',
+          managerApplicationReviewedBy: '',
+        },
+      });
+      if (result.matchedCount === 0) return null;
+      return findManagerApplicationByUser(id);
+    },
+
+    async listManagerApplications({ page, limit, search }) {
+      const filter = {
+        role: { $in: customerRoles },
+        managerApplicationStatus: 'pending',
+      };
+      if (search) {
+        const pattern = new RegExp(escapeRegex(search), 'i');
+        filter.$or = [
+          { name: pattern },
+          { email: pattern },
+          { managerApplicationBusinessName: pattern },
+        ];
+      }
+
+      const [items, totalCount] = await Promise.all([
+        getCollection().find(filter, {
+          projection: managerApplicationProjection,
+        })
+          .sort({ managerApplicationSubmittedAt: -1, _id: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray(),
+        getCollection().countDocuments(filter),
+      ]);
+      return {
+        items,
+        pagination: buildPagination(totalCount, page, limit),
+      };
+    },
+
+    async reviewManagerApplication(id, decision, reviewerId) {
+      const user = await findManagerApplicationByUser(id);
+      if (!user || !customerRoles.includes(user.role)) return null;
+
+      const now = new Date();
+      const set = {
+        managerApplicationStatus: decision,
+        managerApplicationReviewedAt: now,
+        managerApplicationReviewedBy: reviewerId,
+        updatedAt: now,
+      };
+      if (decision === 'approved') {
+        Object.assign(set, {
+          role: 'Catering Manager',
+          businessName: user.managerApplicationBusinessName,
+          businessDescription: user.managerApplicationBusinessDescription,
+          businessContactNumber: user.managerApplicationBusinessContactNumber,
+          businessAddress: user.managerApplicationBusinessAddress,
+        });
+      }
+
+      const result = await getCollection().updateOne({
+        _id: user._id,
+        role: { $in: customerRoles, $eq: user.role },
+        managerApplicationStatus: 'pending',
+        banned: { $ne: true },
+      }, { $set: set });
+      if (result.matchedCount === 0) return null;
+      return findManagerApplicationByUser(id);
+    },
 
     async updateCustomerProfile(id, changes) {
       const user = await findById(id);
@@ -192,6 +308,16 @@ export function createUserRepository({
       return getCollection().findOne(getUserIdFilter(id), {
         projection: { _id: 1, id: 1, role: 1, banned: 1 },
       });
+    },
+
+    async findAdminIds() {
+      const admins = await getCollection().find({
+        role: { $in: ['admin', 'Admin', 'administrator', 'Administrator'] },
+        banned: { $ne: true },
+      }, {
+        projection: { _id: 1, id: 1 },
+      }).toArray();
+      return admins.map((admin) => String(admin.id ?? admin._id));
     },
 
     async findCustomerIdsByName(name) {

@@ -231,3 +231,89 @@ test('manager profile updates are role-scoped and allow only personal and busine
   });
   assert.ok(update[2].$set.updatedAt instanceof Date);
 });
+
+test('manager application submission is customer-scoped and stores validated business details only', async () => {
+  const user = {
+    _id: 'customer-id',
+    id: 'customer-id',
+    role: 'Customer',
+    banned: false,
+  };
+  const { collection, calls } = createCollection({ matchedUser: user });
+  const repository = createUserRepository({ getCollection: () => collection });
+  const details = {
+    businessName: 'Maple Catering',
+    businessDescription: 'Seasonal events.',
+    businessContactNumber: '+880 1712 345678',
+    businessAddress: 'Dhaka, Bangladesh',
+  };
+
+  await repository.submitManagerApplication('customer-id', details);
+
+  const update = calls.find(([name]) => name === 'updateOne');
+  assert.deepEqual(update[1].role, { $in: ['Customer', 'customer'], $eq: 'Customer' });
+  assert.equal(update[1].managerApplicationStatus.$ne, 'pending');
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(update[2].$set).filter(([key]) => key !== 'updatedAt' && key !== 'managerApplicationSubmittedAt')),
+    {
+      managerApplicationStatus: 'pending',
+      managerApplicationBusinessName: details.businessName,
+      managerApplicationBusinessDescription: details.businessDescription,
+      managerApplicationBusinessContactNumber: details.businessContactNumber,
+      managerApplicationBusinessAddress: details.businessAddress,
+    },
+  );
+  assert.deepEqual(update[2].$unset, {
+    managerApplicationReviewedAt: '',
+    managerApplicationReviewedBy: '',
+  });
+});
+
+test('approving a pending manager application atomically promotes the existing user and copies business fields', async () => {
+  const user = {
+    _id: 'customer-id',
+    id: 'customer-id',
+    role: 'Customer',
+    managerApplicationStatus: 'pending',
+    managerApplicationBusinessName: 'Maple Catering',
+    managerApplicationBusinessDescription: 'Seasonal events.',
+    managerApplicationBusinessContactNumber: '+880 1712 345678',
+    managerApplicationBusinessAddress: 'Dhaka, Bangladesh',
+  };
+  const { collection, calls } = createCollection({ matchedUser: user });
+  const repository = createUserRepository({ getCollection: () => collection });
+
+  await repository.reviewManagerApplication('customer-id', 'approved', 'admin-1');
+
+  const update = calls.find(([name]) => name === 'updateOne');
+  assert.deepEqual(update[1].role, { $in: ['Customer', 'customer'], $eq: 'Customer' });
+  assert.equal(update[1].managerApplicationStatus, 'pending');
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(update[2].$set).filter(([key]) => !['managerApplicationReviewedAt', 'updatedAt'].includes(key))),
+    {
+      managerApplicationStatus: 'approved',
+      managerApplicationReviewedBy: 'admin-1',
+      role: 'Catering Manager',
+      businessName: user.managerApplicationBusinessName,
+      businessDescription: user.managerApplicationBusinessDescription,
+      businessContactNumber: user.managerApplicationBusinessContactNumber,
+      businessAddress: user.managerApplicationBusinessAddress,
+    },
+  );
+  assert.ok(update[2].$set.managerApplicationReviewedAt instanceof Date);
+});
+
+test('manager application lookup requires a submitted application status', async () => {
+  const { collection, calls } = createCollection({
+    matchedUser: { id: 'customer-id', role: 'Customer' },
+  });
+  const repository = createUserRepository({ getCollection: () => collection });
+
+  await repository.findManagerApplicationByUser('customer-id');
+
+  const lookup = calls.find(([name]) => name === 'findOne');
+  assert.deepEqual(lookup[1].managerApplicationStatus, {
+    $in: ['pending', 'approved', 'rejected'],
+  });
+  assert.equal(lookup[2].projection.managerApplicationBusinessName, 1);
+});
