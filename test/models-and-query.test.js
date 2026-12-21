@@ -8,6 +8,7 @@ import { buildAdminFilter } from '../src/modules/bookings/booking.repository.js'
 import CateringPackage from '../src/modules/packages/package.model.js';
 import {
   buildPagination,
+  buildAssistantPackageFilter,
   buildPackageFilter,
   buildPackageSort,
 } from '../src/modules/packages/package.repository.js';
@@ -136,6 +137,25 @@ test('public package query combines active category, price, and escaped prefix s
   assert.equal(filter.pricePerPerson.$lte, 75);
   assert.equal(filter.normalizedName.test('a.* special'), true);
   assert.equal(filter.normalizedName.test('anything a.*'), false);
+});
+
+test('assistant package query only includes active published packages matching guest and total budget limits', () => {
+  assert.deepEqual(buildAssistantPackageFilter({
+    activeCategoryIds: ['category-1', 'category-2'],
+    guestCount: 80,
+    budget: 40000,
+  }), {
+    status: 'published',
+    categoryId: { $in: ['category-1', 'category-2'] },
+    minimumGuestCount: { $lte: 80 },
+    pricePerPerson: { $lte: 500 },
+  });
+  assert.deepEqual(buildAssistantPackageFilter({
+    activeCategoryIds: ['category-1'],
+  }), {
+    status: 'published',
+    categoryId: { $in: ['category-1'] },
+  });
 });
 
 test('package sort is constrained to supported server-side orders', () => {

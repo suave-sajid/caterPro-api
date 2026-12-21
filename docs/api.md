@@ -146,6 +146,35 @@ Content-Type: application/json
 
 `DELETE /packages/:id` changes status to `archived` so package history and future booking references are not broken. Category deletion returns `409 CATEGORY_IN_USE` while any package, including an archived package, references that category.
 
+## CaterPro Assistant
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| POST | `/assistant/chat` | Public | Answers a customer question and recommends from published packages in active categories |
+
+Send up to 12 recent messages (maximum 3,000 characters each) and optional event details. The latest message must be from the customer. `guestCount` and `budget` are used to filter packages by minimum guest count and total per-person price; the API computes estimated totals from stored package prices. Recommendations and suggested menu items are returned only when their IDs exist in the current package catalog. Package data is limited to the first 40 eligible packages by per-person price, and up to 20 menu items per package are considered for menu suggestions.
+
+Example:
+
+```http
+POST /api/v1/assistant/chat
+Content-Type: application/json
+
+{
+  "messages": [
+    { "role": "user", "content": "I am organizing a birthday party. Can you suggest a suitable package?" }
+  ],
+  "eventDetails": {
+    "eventType": "Birthday",
+    "guestCount": 80,
+    "budget": 40000,
+    "foodPreferences": "Vegetarian options"
+  }
+}
+```
+
+Set `GEMINI_API_KEY` in the API server environment to enable the endpoint; `GEMINI_MODEL` defaults to `gemini-2.5-flash`. The key must never be sent to the frontend. The assistant does not have event-date availability data and cannot confirm dates, cancellation fees, or refund terms. Booking and payment questions are limited to verified platform behavior; unconfigured AI or provider failures return an API error rather than an invented answer.
+
 ### Admin package management
 
 | Method | Path | Access | Behavior |

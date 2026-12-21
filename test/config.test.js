@@ -11,6 +11,7 @@ test('config loads database, Better Auth, port, and CORS settings', () => {
   assert.equal(config.port, 3000);
   assert.equal(config.mongoUri, 'mongodb://127.0.0.1:27017/caterpro-test');
   assert.equal(config.betterAuthUrl, 'http://localhost:3000');
+  assert.equal(config.geminiModel, 'gemini-2.5-flash');
   assert.deepEqual(config.corsOrigins, [
     'http://localhost:5173',
     'https://caterpro.example',
@@ -39,6 +40,24 @@ test('config reads the optional Stripe secret key from the environment', () => {
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
     STRIPE_SECRET_KEY: 'sk_test_example',
     STRIPE_WEBHOOK_SECRET: 'whsec_test_example',
+  });
+
+  test('config reads the optional Gemini API key and model from the environment', () => {
+    const config = parseConfig({
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+      GEMINI_API_KEY: 'gemini-test-key',
+      GEMINI_MODEL: 'gemini-2.0-flash',
+    });
+
+    assert.equal(config.geminiApiKey, 'gemini-test-key');
+    assert.equal(config.geminiModel, 'gemini-2.0-flash');
+    assert.equal(parseConfig({
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    }).geminiApiKey, undefined);
+    assert.throws(() => parseConfig({
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+      GEMINI_MODEL: 'bad/model',
+    }), /GEMINI_MODEL/);
   });
 
   assert.equal(config.stripeSecretKey, 'sk_test_example');

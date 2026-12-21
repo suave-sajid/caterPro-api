@@ -22,6 +22,14 @@ test('main app mounts all API modules with CORS', async () => {
     assert.equal(cateringPackage.status, 400);
     assert.equal((await cateringPackage.json()).error.code, 'VALIDATION_ERROR');
 
+    const assistant = await fetch(`${baseUrl}/api/v1/assistant/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'system', content: 'invalid' }] }),
+    });
+    assert.equal(assistant.status, 400);
+    assert.equal((await assistant.json()).error.code, 'VALIDATION_ERROR');
+
     const booking = await fetch(`${baseUrl}/api/v1/bookings/not-an-id`);
     assert.equal(booking.status, 401);
     assert.equal((await booking.json()).error.code, 'UNAUTHENTICATED');

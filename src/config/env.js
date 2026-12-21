@@ -21,6 +21,8 @@ const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: optionalNonEmptyString,
   STRIPE_CHECKOUT_SUCCESS_URL: optionalHttpUrl,
   STRIPE_CHECKOUT_CANCEL_URL: optionalHttpUrl,
+  GEMINI_API_KEY: optionalNonEmptyString,
+  GEMINI_MODEL: z.string().trim().min(1).regex(/^[A-Za-z0-9._-]+$/).default('gemini-2.5-flash'),
   BETTER_AUTH_URL: z.string().trim().url()
     .refine((value) => ['http:', 'https:'].includes(new URL(value).protocol))
     .default('http://localhost:3000'),
@@ -70,6 +72,8 @@ export function parseConfig(source) {
     stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
     stripeCheckoutSuccessUrl: env.STRIPE_CHECKOUT_SUCCESS_URL,
     stripeCheckoutCancelUrl: env.STRIPE_CHECKOUT_CANCEL_URL,
+    geminiApiKey: env.GEMINI_API_KEY,
+    geminiModel: env.GEMINI_MODEL,
     betterAuthUrl: new URL(env.BETTER_AUTH_URL).origin,
     corsOrigins,
   };

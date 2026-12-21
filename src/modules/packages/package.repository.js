@@ -43,6 +43,22 @@ export function buildPackageFilter({
   return filter;
 }
 
+export function buildAssistantPackageFilter({ activeCategoryIds, guestCount, budget }) {
+  const filter = {
+    status: 'published',
+    categoryId: { $in: activeCategoryIds },
+  };
+
+  if (guestCount !== undefined) {
+    filter.minimumGuestCount = { $lte: guestCount };
+  }
+  if (guestCount !== undefined && budget !== undefined) {
+    filter.pricePerPerson = { $lte: budget / guestCount };
+  }
+
+  return filter;
+}
+
 export function buildPackageSort(sort) {
   if (sort === 'price_desc') {
     return { pricePerPerson: -1, _id: 1 };
@@ -214,6 +230,19 @@ export default {
       categoryIds: filters.activeCategoryIds,
     });
     return findPage(filter, filters);
+  },
+
+  listAssistantCandidates({ activeCategoryIds, guestCount, budget }) {
+    const filter = buildAssistantPackageFilter({
+      activeCategoryIds,
+      guestCount,
+      budget,
+    });
+    return CateringPackage.find(filter)
+      .select('_id name description additionalInformation categoryId pricePerPerson minimumGuestCount menuItems')
+      .sort({ pricePerPerson: 1, _id: 1 })
+      .limit(40)
+      .lean();
   },
 
   listAll(filters) {
