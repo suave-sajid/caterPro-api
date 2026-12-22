@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseConfig } from '../src/config/env.js';
 
+function productionConfig(overrides = {}) {
+  return {
+    NODE_ENV: 'production',
+    MONGODB_URI: 'mongodb+srv://cluster.example/caterpro',
+    BETTER_AUTH_URL: 'https://caterpro.example',
+    CORS_ORIGIN: 'https://caterpro.example',
+    STRIPE_SECRET_KEY: 'sk_live_example',
+    STRIPE_WEBHOOK_SECRET: 'whsec_example',
+    STRIPE_CHECKOUT_SUCCESS_URL:
+      'https://caterpro.example/payment/success?session_id={CHECKOUT_SESSION_ID}',
+    STRIPE_CHECKOUT_CANCEL_URL: 'https://caterpro.example/payment/cancel',
+    ...overrides,
+  };
+}
+
 test('config loads database, Better Auth, port, and CORS settings', () => {
   const config = parseConfig({
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
@@ -33,6 +48,15 @@ test('config defaults CORS to the local frontend origin for credentialed request
   });
 
   assert.deepEqual(config.corsOrigins, ['http://localhost:3000']);
+});
+
+test('config retains wildcard CORS support outside production', () => {
+  const config = parseConfig({
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
+    CORS_ORIGIN: '*',
+  });
+
+  assert.equal(config.corsOrigins, '*');
 });
 
 test('config reads the optional Stripe secret key from the environment', () => {
@@ -108,4 +132,86 @@ test('config rejects missing MongoDB URI and invalid CORS origins', () => {
     MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-test',
     CORS_ORIGIN: 'https://caterpro.example/path',
   }), /CORS_ORIGIN/);
+});
+
+test('production config accepts explicit secure service settings', () => {
+  const config = parseConfig(productionConfig({
+    CORS_ORIGIN: 'https://caterpro.example,https://admin.caterpro.example',
+  }));
+
+  assert.equal(config.mongoUri, 'mongodb+srv://cluster.example/caterpro');
+  assert.equal(config.betterAuthUrl, 'https://caterpro.example');
+  assert.deepEqual(config.corsOrigins, [
+    'https://caterpro.example',
+    'https://admin.caterpro.example',
+  ]);
+  assert.equal(config.stripeSecretKey, 'sk_live_example');
+  assert.equal(config.stripeWebhookSecret, 'whsec_example');
+});
+
+test('production config requires auth, explicit CORS, and Stripe settings', () => {
+  const missingSettings = [
+    'BETTER_AUTH_URL',
+    'CORS_ORIGIN',
+    'STRIPE_SECRET_KEY',
+    'STRIPE_WEBHOOK_SECRET',
+    'STRIPE_CHECKOUT_SUCCESS_URL',
+    'STRIPE_CHECKOUT_CANCEL_URL',
+  ];
+
+  for (const setting of missingSettings) {
+    assert.throws(
+      () => parseConfig(productionConfig({ [setting]: '' })),
+      new RegExp(setting),
+    );
+  }
+});
+
+test('production config rejects insecure auth, CORS, and checkout URLs', () => {
+  assert.throws(
+    () => parseConfig(productionConfig({
+      BETTER_AUTH_URL: 'http://caterpro.example',
+    })),
+    /BETTER_AUTH_URL.*HTTPS/,
+  );
+  assert.throws(
+    () => parseConfig(productionConfig({ CORS_ORIGIN: '*' })),
+    /CORS_ORIGIN.*Wildcard/,
+  );
+  assert.throws(
+    () => parseConfig(productionConfig({
+      CORS_ORIGIN: 'http://caterpro.example',
+    })),
+    /CORS_ORIGIN.*HTTPS/,
+  );
+  assert.throws(
+    () => parseConfig(productionConfig({
+      STRIPE_CHECKOUT_SUCCESS_URL:
+        'http://caterpro.example/payment/success',
+    })),
+    /STRIPE_CHECKOUT_SUCCESS_URL.*HTTPS/,
+  );
+});
+
+test('Vercel production environment enables production config validation', () => {
+  assert.throws(
+    () => parseConfig({
+      ...productionConfig(),
+      NODE_ENV: 'test',
+      VERCEL_ENV: 'production',
+      STRIPE_SECRET_KEY: '',
+    }),
+    /STRIPE_SECRET_KEY/,
+  );
+});
+
+test('Vercel preview environment does not require production-only credentials', () => {
+  const config = parseConfig({
+    NODE_ENV: 'production',
+    VERCEL_ENV: 'preview',
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/caterpro-preview',
+  });
+
+  assert.equal(config.stripeSecretKey, undefined);
+  assert.equal(config.betterAuthUrl, 'http://localhost:3000');
 });
