@@ -215,6 +215,39 @@ export function createNotificationService(
       });
     },
 
+    notifyRefundInitiated(payment) {
+      return createForRecipient({
+        recipientId: payment.customerId,
+        recipientRole: 'customer',
+        bookingId: payment.bookingId,
+        eventKey: `payment:${stringId(payment)}:refund:${payment.refundRequestId}:initiated`,
+        type: 'refund_initiated',
+        message: 'Your refund has been initiated and is being processed.',
+      });
+    },
+
+    notifyRefundCompleted(payment) {
+      return createForRecipient({
+        recipientId: payment.customerId,
+        recipientRole: 'customer',
+        bookingId: payment.bookingId,
+        eventKey: `payment:${stringId(payment)}:refund:${payment.refundRequestId}:completed`,
+        type: 'refund_completed',
+        message: 'Your refund was completed and returned to your original payment method.',
+      });
+    },
+
+    notifyRefundFailed(payment) {
+      return createForRecipient({
+        recipientId: payment.customerId,
+        recipientRole: 'customer',
+        bookingId: payment.bookingId,
+        eventKey: `payment:${stringId(payment)}:refund:${payment.refundRequestId}:failed`,
+        type: 'refund_failed',
+        message: 'Your refund could not be completed. Please contact CaterPro support.',
+      });
+    },
+
     notifyManagerApplicationSubmitted(application) {
       const submittedAt = new Date(application.submittedAt).getTime();
       const eventKey = `manager-application:${stringId(application.userId)}:submitted:${submittedAt}`;

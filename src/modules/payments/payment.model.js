@@ -55,6 +55,43 @@ const paymentSchema = new mongoose.Schema({
   paidAt: {
     type: Date,
   },
+  stripeRefundId: {
+    type: String,
+    trim: true,
+    minlength: 1,
+  },
+  refundAmount: {
+    type: Number,
+    min: 1,
+    validate: {
+      validator: Number.isSafeInteger,
+      message: 'Refund amount must be an integer number of paisa.',
+    },
+  },
+  refundReason: {
+    type: String,
+    enum: ['requested_by_customer', 'duplicate', 'fraudulent'],
+  },
+  refundStatus: {
+    type: String,
+    enum: ['pending', 'succeeded', 'failed'],
+  },
+  refundRequestedBy: {
+    type: String,
+    trim: true,
+    minlength: 1,
+  },
+  refundRequestedAt: {
+    type: Date,
+  },
+  refundedAt: {
+    type: Date,
+  },
+  refundRequestId: {
+    type: String,
+    trim: true,
+    minlength: 1,
+  },
 }, {
   timestamps: true,
   versionKey: false,
@@ -80,6 +117,14 @@ paymentSchema.index({ stripeSessionId: 1 }, {
 paymentSchema.index({ stripePaymentIntentId: 1 }, {
   unique: true,
   partialFilterExpression: { stripePaymentIntentId: { $type: 'string' } },
+});
+paymentSchema.index({ refundRequestId: 1 }, {
+  unique: true,
+  partialFilterExpression: { refundRequestId: { $type: 'string' } },
+});
+paymentSchema.index({ stripeRefundId: 1 }, {
+  unique: true,
+  partialFilterExpression: { stripeRefundId: { $type: 'string' } },
 });
 
 export default mongoose.models.Payment

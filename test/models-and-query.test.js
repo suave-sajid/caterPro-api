@@ -79,6 +79,17 @@ test('payment model validates paisa amounts and declares payment indexes', async
     'cancelled',
     'refunded',
   ]);
+  assert.deepEqual(Payment.schema.path('refundReason').enumValues, [
+    'requested_by_customer',
+    'duplicate',
+    'fraudulent',
+  ]);
+  assert.deepEqual(Payment.schema.path('refundStatus').enumValues, [
+    'pending',
+    'succeeded',
+    'failed',
+  ]);
+  assert.equal(Payment.schema.path('refundStatus').defaultValue, undefined);
   assert.equal(Payment.schema.path('bookingId').options.ref, 'Booking');
   assert.equal(Payment.schema.options.timestamps, true);
 
@@ -87,6 +98,16 @@ test('payment model validates paisa amounts and declares payment indexes', async
     keys.bookingId === 1
     && options.unique === true
     && options.partialFilterExpression.status === 'paid'
+  )));
+  assert.ok(indexes.some(([keys, options]) => (
+    keys.refundRequestId === 1
+    && options.unique === true
+    && options.partialFilterExpression.refundRequestId.$type === 'string'
+  )));
+  assert.ok(indexes.some(([keys, options]) => (
+    keys.stripeRefundId === 1
+    && options.unique === true
+    && options.partialFilterExpression.stripeRefundId.$type === 'string'
   )));
   assert.ok(indexes.some(([keys, options]) => (
     keys.bookingId === 1
@@ -100,6 +121,13 @@ test('payment model validates paisa amounts and declares payment indexes', async
     managerId: 'manager-1',
     amount: 125.5,
   }).validate(), /Amount must be an integer number of paisa/);
+  await assert.rejects(new Payment({
+    bookingId: new mongoose.Types.ObjectId(),
+    customerId: 'customer-1',
+    managerId: 'manager-1',
+    amount: 12500,
+    refundAmount: 1.5,
+  }).validate(), /Refund amount must be an integer number of paisa/);
 });
 
 test('admin booking filter combines manager, date, status, and customer-name matches', () => {

@@ -580,6 +580,34 @@ function buildAdminTransactionRelationsPipeline({
     { $unwind: { path: '$customer', preserveNullAndEmptyArrays: true } },
     {
       $lookup: {
+        from: userCollectionName,
+        let: { managerId: '$managerId' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $or: [
+                  { $eq: ['$id', '$$managerId'] },
+                  { $eq: [{ $toString: '$_id' }, '$$managerId'] },
+                ],
+              },
+            },
+          },
+          {
+            $project: {
+              _id: 0,
+              id: { $ifNull: ['$id', { $toString: '$_id' }] },
+              name: { $ifNull: ['$name', null] },
+            },
+          },
+          { $limit: 1 },
+        ],
+        as: 'manager',
+      },
+    },
+    { $unwind: { path: '$manager', preserveNullAndEmptyArrays: true } },
+    {
+      $lookup: {
         from: packageCollectionName,
         localField: 'packageId',
         foreignField: '_id',
@@ -597,11 +625,19 @@ function buildAdminTransactionRelationsPipeline({
           { $limit: 1 },
           {
             $project: {
-              _id: 0,
+              _id: 1,
+              amount: 1,
               stripePaymentIntentId: 1,
               paymentMethod: 1,
               paidAt: 1,
               createdAt: 1,
+              status: 1,
+              refundAmount: 1,
+              refundReason: 1,
+              refundStatus: 1,
+              refundRequestedAt: 1,
+              refundedAt: 1,
+              stripeRefundId: 1,
             },
           },
         ],
@@ -613,6 +649,13 @@ function buildAdminTransactionRelationsPipeline({
       $project: {
         _id: 0,
         transactionId: { $ifNull: ['$payment.stripePaymentIntentId', null] },
+        paymentId: {
+          $cond: [
+            { $ifNull: ['$payment._id', false] },
+            { $toString: '$payment._id' },
+            null,
+          ],
+        },
         bookingId: { $toString: '$_id' },
         customer: {
           $cond: [
@@ -622,6 +665,16 @@ function buildAdminTransactionRelationsPipeline({
               name: '$customer.name',
               email: '$customer.email',
               image: '$customer.image',
+            },
+            null,
+          ],
+        },
+        manager: {
+          $cond: [
+            { $ifNull: ['$manager.id', false] },
+            {
+              id: '$manager.id',
+              name: '$manager.name',
             },
             null,
           ],
@@ -637,8 +690,27 @@ function buildAdminTransactionRelationsPipeline({
           ],
         },
         bookingAmount: '$totalPrice',
+        paymentAmount: {
+          $cond: [
+            { $ifNull: ['$payment.amount', false] },
+            { $divide: ['$payment.amount', 100] },
+            null,
+          ],
+        },
         paymentMethod: { $ifNull: ['$payment.paymentMethod', null] },
-        paymentStatus: 1,
+        paymentStatus: { $ifNull: ['$payment.status', '$paymentStatus'] },
+        refundStatus: { $ifNull: ['$payment.refundStatus', null] },
+        stripeRefundId: { $ifNull: ['$payment.stripeRefundId', null] },
+        refundAmount: {
+          $cond: [
+            { $ifNull: ['$payment.refundAmount', false] },
+            { $divide: ['$payment.refundAmount', 100] },
+            null,
+          ],
+        },
+        refundReason: { $ifNull: ['$payment.refundReason', null] },
+        refundRequestedAt: { $ifNull: ['$payment.refundRequestedAt', null] },
+        refundedAt: { $ifNull: ['$payment.refundedAt', null] },
         paymentDate: {
           $ifNull: ['$payment.paidAt', { $ifNull: ['$payment.createdAt', null] }],
         },
@@ -1128,6 +1200,7 @@ export function createBookingRepository({
         bookingModel.aggregate(
           buildAdminTransactionListPipeline(filters, searchMatches, {
             packageCollectionName: packages.collection.name,
+            paymentCollectionName: payments.collection.name,
           }),
         ),
         bookingModel.countDocuments(filter),
@@ -1142,6 +1215,7 @@ export function createBookingRepository({
       const [transaction] = await bookingModel.aggregate(
         buildAdminTransactionDetailsPipeline(id, {
           packageCollectionName: packages.collection.name,
+          paymentCollectionName: payments.collection.name,
         }),
       );
       return transaction ?? null;

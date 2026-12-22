@@ -55,7 +55,11 @@ test('revenue pipelines include only paid payments and eligible unpaid completed
     now: new Date('2026-03-15T12:00:00.000Z'),
   });
   assert.deepEqual(paidPipeline[0], {
-    $match: { managerId, status: 'paid' },
+    $match: {
+      managerId,
+      status: 'paid',
+      refundStatus: { $ne: 'succeeded' },
+    },
   });
   assert.deepEqual(paidPipeline.find((stage) => stage.$match?.['booking.bookingStatus']), {
     $match: { 'booking.bookingStatus': 'completed' },

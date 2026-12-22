@@ -7,6 +7,7 @@ import {
   customerBookingHistoryQuerySchema,
   customerIdParamsSchema,
   customerListQuerySchema,
+  refundRequestSchema,
   transactionIdParamsSchema,
   transactionListQuerySchema,
 } from './admin.validation.js';
@@ -54,6 +55,13 @@ export function createAdminRouter({
     ...adminOnly,
     validateRequest(transactionIdParamsSchema, 'params'),
     controller.getTransaction,
+  );
+  router.post(
+    '/transactions/:id/refund',
+    ...adminOnly,
+    validateRequest(transactionIdParamsSchema, 'params'),
+    validateRequest(refundRequestSchema),
+    controller.requestRefund,
   );
 
   return router;

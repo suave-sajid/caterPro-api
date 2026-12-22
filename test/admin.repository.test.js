@@ -33,11 +33,21 @@ test('transaction summary counts only completed paid bookings as successful reve
     pendingPayments: 2,
     failedPayments: null,
   });
-  assert.deepEqual(expectedPipeline[0].$facet.successfulPayments[0], {
-    $match: { bookingStatus: 'completed', paymentStatus: 'paid' },
+  const successfulPayments = expectedPipeline[0].$facet.successfulPayments;
+  assert.deepEqual(successfulPayments[2], {
+    $match: {
+      bookingStatus: 'completed',
+      paymentStatus: 'paid',
+      hasSuccessfulRefund: false,
+    },
   });
-  assert.deepEqual(expectedPipeline[0].$facet.verifiedRevenue[1], {
-    $group: { _id: null, total: { $sum: '$totalPrice' } },
+  assert.deepEqual(expectedPipeline[0].$facet.verifiedRevenue[3], {
+    $group: {
+      _id: null,
+      total: {
+        $sum: { $max: [{ $subtract: ['$totalPrice', '$refundedAmount'] }, 0] },
+      },
+    },
   });
   assert.deepEqual(expectedPipeline[0].$facet.pendingPayments[0], {
     $match: { bookingStatus: 'completed', paymentStatus: 'due' },
@@ -108,12 +118,14 @@ test('analytics pipelines group monthly activity, payment-confirmed revenue, sta
   assert.equal(monthlyBookings[0].$group._id.$dateToString.date, '$createdAt');
 
   const monthlyRevenue = buildMonthlyVerifiedRevenuePipeline();
-  assert.deepEqual(monthlyRevenue[0].$match, {
+  assert.deepEqual(monthlyRevenue[2].$match, {
     bookingStatus: 'completed',
     paymentStatus: 'paid',
   });
-  assert.equal(monthlyRevenue[1].$group._id.$dateToString.date, '$eventDate');
-  assert.equal(monthlyRevenue[1].$group.revenue.$sum, '$totalPrice');
+  assert.equal(monthlyRevenue[3].$group._id.$dateToString.date, '$eventDate');
+  assert.deepEqual(monthlyRevenue[3].$group.revenue.$sum, {
+    $max: [{ $subtract: ['$totalPrice', '$refundedAmount'] }, 0],
+  });
 
   assert.equal(
     buildBookingStatusDistributionPipeline()[0].$group._id,
@@ -127,7 +139,9 @@ test('analytics repository returns the four aggregation results', async () => {
   const repository = createAdminRepository({
     bookings: {
       async aggregate(pipeline) {
-        if (pipeline[0].$match?.paymentStatus === 'paid') return [{ month: '2026-01', revenue: 50 }];
+        if (pipeline.some((stage) => stage.$match?.paymentStatus === 'paid')) {
+          return [{ month: '2026-01', revenue: 50 }];
+        }
         if (pipeline[0].$group?._id === '$bookingStatus') return [{ status: 'pending', bookings: 2 }];
         if (pipeline.some((stage) => stage.$lookup)) return [{ packageName: 'Buffet', bookings: 3 }];
         return [{ month: '2026-01', bookings: 4 }];
@@ -151,16 +165,20 @@ test('overview pipeline groups only paid revenue in the last twelve event months
     now: new Date('2026-03-15T12:00:00.000Z'),
   })[0].$facet;
 
-  assert.deepEqual(facets.monthlyRevenue[0].$match, {
+  assert.deepEqual(facets.monthlyRevenue[2].$match, {
     paymentStatus: 'paid',
     eventDate: {
       $gte: new Date('2025-04-01T00:00:00.000Z'),
       $lt: new Date('2026-04-01T00:00:00.000Z'),
     },
   });
-  assert.deepEqual(facets.summary[0].$group.totalRevenue, {
+  assert.deepEqual(facets.summary[2].$group.totalRevenue, {
     $sum: {
-      $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$totalPrice', 0],
+      $cond: [
+        { $eq: ['$paymentStatus', 'paid'] },
+        { $max: [{ $subtract: ['$totalPrice', '$refundedAmount'] }, 0] },
+        0,
+      ],
     },
   });
   assert.deepEqual(facets.recentBookings.slice(0, 2), [
@@ -247,7 +265,7 @@ test('overview combines statistics, resolves zero-filled revenue months, and ret
   assert.deepEqual(overview.popularPackages, [
     { packageId: 'package-1', totalBookings: 5 },
   ]);
-  assert.equal(bookingPipeline[0].$facet.monthlyRevenue[0].$match.paymentStatus, 'paid');
+  assert.equal(bookingPipeline[0].$facet.monthlyRevenue[2].$match.paymentStatus, 'paid');
 });
 
 test('overview handles an empty database with zero counts and twelve zero-revenue months', async () => {

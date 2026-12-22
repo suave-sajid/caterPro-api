@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import config from '../../config/env.js';
 import getStripeClient from '../../config/stripe.js';
 import AppError from '../../utils/AppError.js';
@@ -14,6 +15,11 @@ const successfulWebhookEvents = new Set([
 const failedWebhookEventStatuses = new Map([
   ['checkout.session.async_payment_failed', 'failed'],
   ['checkout.session.expired', 'cancelled'],
+]);
+const refundWebhookEvents = new Set([
+  'refund.created',
+  'refund.updated',
+  'refund.failed',
 ]);
 
 function bookingNotFound() {
@@ -108,6 +114,50 @@ function webhookConfigurationError() {
   );
 }
 
+function refundNotFound() {
+  return new AppError('Payment not found.', 404, 'PAYMENT_NOT_FOUND');
+}
+
+function refundNotEligible() {
+  return new AppError(
+    'Only successfully paid payments with a recorded Stripe PaymentIntent can be refunded.',
+    409,
+    'REFUND_NOT_ELIGIBLE',
+  );
+}
+
+function refundAlreadyPending() {
+  return new AppError(
+    'A refund is already pending for this payment.',
+    409,
+    'REFUND_ALREADY_PENDING',
+  );
+}
+
+function refundAlreadyCompleted() {
+  return new AppError(
+    'This payment has already been refunded.',
+    409,
+    'REFUND_ALREADY_COMPLETED',
+  );
+}
+
+function refundNeedsReview() {
+  return new AppError(
+    'Stripe could not confirm the previous refund request. Review its status in Stripe before attempting another refund.',
+    409,
+    'REFUND_REVIEW_REQUIRED',
+  );
+}
+
+function stripeRefundApiError() {
+  return new AppError(
+    'Stripe could not create the refund. Please review the refund status before retrying.',
+    502,
+    'STRIPE_REFUND_API_ERROR',
+  );
+}
+
 function verifyWebhookSession(payment, booking, session) {
   let bookingAmount;
   try {
@@ -191,6 +241,90 @@ export function createPaymentService({
     }
   }
 
+  async function handleRefundWebhook(event) {
+    const refund = event.data?.object;
+    if (
+      typeof refund?.id !== 'string'
+      || !Number.isSafeInteger(event.created)
+    ) {
+      throw new AppError(
+        'Stripe refund event is invalid.',
+        400,
+        'INVALID_STRIPE_REFUND_EVENT',
+      );
+    }
+
+    const paymentIntentId = typeof refund.payment_intent === 'string'
+      ? refund.payment_intent
+      : refund.payment_intent?.id;
+    const requestId = refund.metadata?.refundRequestId;
+    const paymentId = refund.metadata?.paymentId;
+    const payment = await payments.findRefundForWebhook({
+      stripeRefundId: refund.id,
+      paymentId,
+      requestId,
+    });
+    if (
+      !payment
+      || !paymentIntentId
+      || payment.stripePaymentIntentId !== paymentIntentId
+      || !Number.isSafeInteger(refund.amount)
+      || refund.amount !== payment.amount
+      || String(refund.currency || '').toLowerCase() !== payment.currency
+      || !payment.refundRequestId
+      || payment.refundRequestId !== requestId
+    ) {
+      return { received: true, processed: false };
+    }
+
+    const status = event.type === 'refund.failed'
+      || ['failed', 'canceled'].includes(refund.status)
+      ? 'failed'
+      : refund.status === 'succeeded'
+        ? 'succeeded'
+        : ['pending', 'requires_action'].includes(refund.status)
+          ? 'pending'
+          : null;
+    if (!status) return { received: true, processed: false };
+
+    if (
+      payment.refundStatus === 'succeeded'
+      || (status === 'pending' && payment.refundStatus !== 'pending')
+      || (
+        payment.refundStatus === status
+        && payment.stripeRefundId === refund.id
+      )
+    ) {
+      return { received: true, processed: false };
+    }
+
+    const updatedPayment = await payments.applyRefundWebhook({
+      paymentId: payment._id,
+      requestId,
+      stripeRefundId: refund.id,
+      paymentIntentId,
+      status,
+      refundedAt: new Date(event.created * 1000),
+    });
+    if (!updatedPayment) return { received: true, processed: false };
+
+    if (status === 'succeeded') {
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyRefundCompleted(value),
+        updatedPayment,
+        logger,
+      );
+    } else if (status === 'failed') {
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyRefundFailed(value),
+        updatedPayment,
+        logger,
+      );
+    }
+
+    return { received: true, processed: true };
+  }
+
   function requireCustomerId(customerId) {
     if (typeof customerId !== 'string' || customerId.length === 0) {
       throw new AppError('Authentication is required.', 401, 'UNAUTHENTICATED');
@@ -198,6 +332,114 @@ export function createPaymentService({
   }
 
   return {
+    async requestRefund(paymentId, reason, adminId) {
+      if (typeof adminId !== 'string' || adminId.length === 0) {
+        throw new AppError('Authentication is required.', 401, 'UNAUTHENTICATED');
+      }
+
+      const payment = await payments.findById(paymentId);
+      if (!payment) throw refundNotFound();
+      if (
+        payment.status !== 'paid'
+        || typeof payment.stripePaymentIntentId !== 'string'
+        || payment.stripePaymentIntentId.length === 0
+      ) {
+        throw refundNotEligible();
+      }
+      if (payment.refundStatus === 'pending') throw refundAlreadyPending();
+      if (payment.refundStatus === 'succeeded' || payment.status === 'refunded') {
+        throw refundAlreadyCompleted();
+      }
+      if (payment.refundStatus === 'failed' && !payment.stripeRefundId) {
+        throw refundNeedsReview();
+      }
+
+      const requestId = randomUUID();
+      const claimedPayment = await payments.claimRefund(payment, {
+        reason,
+        adminId,
+        requestId,
+        requestedAt: new Date(),
+      });
+      if (!claimedPayment) {
+        const latestPayment = await payments.findById(paymentId);
+        if (latestPayment?.refundStatus === 'pending') throw refundAlreadyPending();
+        if (
+          latestPayment?.refundStatus === 'succeeded'
+          || latestPayment?.status === 'refunded'
+        ) {
+          throw refundAlreadyCompleted();
+        }
+        if (latestPayment?.refundStatus === 'failed' && !latestPayment.stripeRefundId) {
+          throw refundNeedsReview();
+        }
+        throw refundNotEligible();
+      }
+
+      await notifyWithoutBlocking(
+        (value) => notifications.notifyRefundInitiated(value),
+        claimedPayment,
+        logger,
+      );
+
+      let refund;
+      try {
+        const stripe = stripeClientFactory();
+        refund = await stripe.refunds.create({
+          payment_intent: claimedPayment.stripePaymentIntentId,
+          reason,
+          metadata: {
+            paymentId: String(claimedPayment._id),
+            refundRequestId: requestId,
+          },
+        }, {
+          idempotencyKey: `caterpro-refund-${claimedPayment._id}-${requestId}`,
+        });
+        if (typeof refund?.id !== 'string' || refund.id.length === 0) {
+          throw new Error('Stripe returned an invalid refund response.');
+        }
+      } catch {
+        const failedPayment = await payments.markRefundRequestFailed(
+          claimedPayment._id,
+          requestId,
+        );
+        if (failedPayment) {
+          await notifyWithoutBlocking(
+            (value) => notifications.notifyRefundFailed(value),
+            failedPayment,
+            logger,
+          );
+        }
+        throw stripeRefundApiError();
+      }
+
+      const savedPayment = await payments.saveStripeRefundId(
+        claimedPayment._id,
+        requestId,
+        refund.id,
+      );
+      const latestPayment = savedPayment || await payments.findById(claimedPayment._id);
+      if (
+        !latestPayment
+        || latestPayment.refundRequestId !== requestId
+        || latestPayment.stripeRefundId !== refund.id
+      ) {
+        throw new AppError(
+          'The refund was accepted by Stripe but its status could not be saved.',
+          500,
+          'REFUND_STATE_UPDATE_FAILED',
+        );
+      }
+
+      return {
+        paymentId: String(latestPayment._id),
+        stripeRefundId: latestPayment.stripeRefundId,
+        refundAmount: latestPayment.refundAmount / 100,
+        refundReason: latestPayment.refundReason,
+        refundStatus: latestPayment.refundStatus,
+      };
+    },
+
     async createCheckoutSession(bookingId, customerId) {
       requireCustomerId(customerId);
       const booking = await bookings.findForCustomer(bookingId, customerId);
@@ -335,8 +577,13 @@ export function createPaymentService({
       if (
         !successfulWebhookEvents.has(eventType)
         && !failedWebhookEventStatuses.has(eventType)
+        && !refundWebhookEvents.has(eventType)
       ) {
         return { received: true, processed: false };
+      }
+
+      if (refundWebhookEvents.has(eventType)) {
+        return handleRefundWebhook(event);
       }
 
       const session = event.data?.object;

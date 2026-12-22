@@ -39,6 +39,15 @@ export function createAdminController(service = adminService) {
       res.status(200).json(success('Transaction retrieved.', transaction));
     }),
 
+    requestRefund: asyncHandler(async (req, res) => {
+      const refund = await service.requestRefund(
+        req.params.id,
+        req.body.reason,
+        req.authUser.id,
+      );
+      res.status(202).json(success('Refund initiated.', refund));
+    }),
+
     listAwaitingPayment: asyncHandler(async (req, res) => {
       const bookings = await service.listAwaitingPayment(req.validatedQuery);
       res.status(200).json(success('Completed bookings awaiting payment retrieved.', bookings));

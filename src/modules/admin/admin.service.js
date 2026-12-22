@@ -3,6 +3,7 @@ import bookingRepository from '../bookings/booking.repository.js';
 import categoryService from '../categories/category.service.js';
 import packageRepository from '../packages/package.repository.js';
 import userRepository, { customerRoles } from '../users/user.repository.js';
+import paymentService from '../payments/payment.service.js';
 import adminRepository from './admin.repository.js';
 
 function toAdminCustomer(user, totalBookings) {
@@ -23,6 +24,7 @@ export function createAdminService({
   users = userRepository,
   packages = packageRepository,
   categories = categoryService,
+  payments = paymentService,
 } = {}) {
   return {
     getDashboardSummary() {
@@ -65,6 +67,10 @@ export function createAdminService({
         throw new AppError('Transaction not found.', 404, 'TRANSACTION_NOT_FOUND');
       }
       return transaction;
+    },
+
+    requestRefund(id, reason, adminId) {
+      return payments.requestRefund(id, reason, adminId);
     },
 
     listAwaitingPayment(query) {

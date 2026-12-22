@@ -1,9 +1,51 @@
 import mongoose from 'mongoose';
 import Booking from '../bookings/booking.model.js';
 import CateringPackage from '../packages/package.model.js';
+import Payment from '../payments/payment.model.js';
 import { customerRoles, managerRoles } from '../users/user.repository.js';
 
-export function buildDashboardBookingPipeline() {
+function successfulRefundStages(paymentCollectionName = Payment.collection.name) {
+  return [
+    {
+      $lookup: {
+        from: paymentCollectionName,
+        let: { bookingId: '$_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$bookingId', '$$bookingId'] },
+                  { $eq: ['$refundStatus', 'succeeded'] },
+                ],
+              },
+            },
+          },
+          { $project: { _id: 0, refundAmount: 1 } },
+        ],
+        as: 'successfulRefunds',
+      },
+    },
+    {
+      $addFields: {
+        refundedAmount: {
+          $divide: [{ $sum: '$successfulRefunds.refundAmount' }, 100],
+        },
+        hasSuccessfulRefund: { $gt: [{ $size: '$successfulRefunds' }, 0] },
+      },
+    },
+  ];
+}
+
+function netRevenueExpression() {
+  return {
+    $max: [{ $subtract: ['$totalPrice', '$refundedAmount'] }, 0],
+  };
+}
+
+export function buildDashboardBookingPipeline({
+  paymentCollectionName = Payment.collection.name,
+} = {}) {
   return [{
     $facet: {
       totalBookings: [{ $count: 'count' }],
@@ -12,8 +54,9 @@ export function buildDashboardBookingPipeline() {
         { $count: 'count' },
       ],
       verifiedRevenue: [
+        ...successfulRefundStages(paymentCollectionName),
         { $match: { bookingStatus: 'completed', paymentStatus: 'paid' } },
-        { $group: { _id: null, total: { $sum: '$totalPrice' } } },
+        { $group: { _id: null, total: { $sum: netRevenueExpression() } } },
       ],
       completedBookingsAwaitingPayment: [
         { $match: { bookingStatus: 'completed', paymentStatus: 'due' } },
@@ -23,7 +66,9 @@ export function buildDashboardBookingPipeline() {
   }];
 }
 
-export function buildTransactionSummaryPipeline() {
+export function buildTransactionSummaryPipeline({
+  paymentCollectionName = Payment.collection.name,
+} = {}) {
   const verifiedPaymentMatch = {
     bookingStatus: 'completed',
     paymentStatus: 'paid',
@@ -31,12 +76,14 @@ export function buildTransactionSummaryPipeline() {
   return [{
     $facet: {
       successfulPayments: [
-        { $match: verifiedPaymentMatch },
+        ...successfulRefundStages(paymentCollectionName),
+        { $match: { ...verifiedPaymentMatch, hasSuccessfulRefund: false } },
         { $count: 'count' },
       ],
       verifiedRevenue: [
+        ...successfulRefundStages(paymentCollectionName),
         { $match: verifiedPaymentMatch },
-        { $group: { _id: null, total: { $sum: '$totalPrice' } } },
+        { $group: { _id: null, total: { $sum: netRevenueExpression() } } },
       ],
       pendingPayments: [
         { $match: { bookingStatus: 'completed', paymentStatus: 'due' } },
@@ -83,8 +130,11 @@ export function buildMonthlyBookingsPipeline() {
   ];
 }
 
-export function buildMonthlyVerifiedRevenuePipeline() {
+export function buildMonthlyVerifiedRevenuePipeline({
+  paymentCollectionName = Payment.collection.name,
+} = {}) {
   return [
+    ...successfulRefundStages(paymentCollectionName),
     { $match: { bookingStatus: 'completed', paymentStatus: 'paid' } },
     {
       $group: {
@@ -95,7 +145,7 @@ export function buildMonthlyVerifiedRevenuePipeline() {
             timezone: 'UTC',
           },
         },
-        revenue: { $sum: '$totalPrice' },
+        revenue: { $sum: netRevenueExpression() },
       },
     },
     { $sort: { _id: 1 } },
@@ -227,12 +277,14 @@ export function buildOverviewBookingPipeline({
   now = new Date(),
   userCollectionName = 'user',
   packageCollectionName = 'cateringpackages',
+  paymentCollectionName = Payment.collection.name,
 } = {}) {
   const { startDate, endDate } = getOverviewMonthRange(now);
 
   return [{
     $facet: {
       summary: [
+        ...successfulRefundStages(paymentCollectionName),
         {
           $group: {
             _id: null,
@@ -241,7 +293,13 @@ export function buildOverviewBookingPipeline({
               $sum: { $cond: [{ $eq: ['$bookingStatus', 'completed'] }, 1, 0] },
             },
             totalRevenue: {
-              $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$totalPrice', 0] },
+              $sum: {
+                $cond: [
+                  { $eq: ['$paymentStatus', 'paid'] },
+                  netRevenueExpression(),
+                  0,
+                ],
+              },
             },
             pendingPaymentCount: {
               $sum: {
@@ -281,6 +339,7 @@ export function buildOverviewBookingPipeline({
         { $project: { _id: 0, status: '$_id', count: 1 } },
       ],
       monthlyRevenue: [
+        ...successfulRefundStages(paymentCollectionName),
         {
           $match: {
             paymentStatus: 'paid',
@@ -296,7 +355,7 @@ export function buildOverviewBookingPipeline({
                 timezone: 'UTC',
               },
             },
-            revenue: { $sum: '$totalPrice' },
+            revenue: { $sum: netRevenueExpression() },
           },
         },
         { $sort: { _id: 1 } },
@@ -357,11 +416,14 @@ export function createAdminRepository({
   getUserCollection = () => mongoose.connection.db.collection('user'),
   bookings = Booking,
   packages = CateringPackage,
+  payments = Payment,
 } = {}) {
   return {
     async dashboardSummary() {
       const [bookingResults, userResults, totalPackages] = await Promise.all([
-        bookings.aggregate(buildDashboardBookingPipeline()),
+        bookings.aggregate(buildDashboardBookingPipeline({
+          paymentCollectionName: payments.collection.name,
+        })),
         getUserCollection().aggregate(buildRoleCountsPipeline()).toArray(),
         packages.countDocuments({}),
       ]);
@@ -383,7 +445,9 @@ export function createAdminRepository({
     },
 
     async transactionSummary() {
-      const [result = {}] = await bookings.aggregate(buildTransactionSummaryPipeline());
+      const [result = {}] = await bookings.aggregate(buildTransactionSummaryPipeline({
+        paymentCollectionName: payments.collection.name,
+      }));
       return {
         totalSuccessfulPayments: result.successfulPayments?.[0]?.count ?? 0,
         totalRevenue: result.verifiedRevenue?.[0]?.total ?? 0,
@@ -400,6 +464,7 @@ export function createAdminRepository({
           now,
           userCollectionName: userCollection.collectionName || 'user',
           packageCollectionName: packages.collection.name,
+          paymentCollectionName: payments.collection.name,
         })),
         userCollection.aggregate(buildRoleCountsPipeline()).toArray(),
         packages.countDocuments({}),
@@ -440,7 +505,9 @@ export function createAdminRepository({
       const [monthlyBookings, monthlyVerifiedRevenue, bookingStatusDistribution, popularPackages] =
         await Promise.all([
           bookings.aggregate(buildMonthlyBookingsPipeline()),
-          bookings.aggregate(buildMonthlyVerifiedRevenuePipeline()),
+          bookings.aggregate(buildMonthlyVerifiedRevenuePipeline({
+            paymentCollectionName: payments.collection.name,
+          })),
           bookings.aggregate(buildBookingStatusDistributionPipeline()),
           bookings.aggregate(buildPopularPackagesPipeline(packages.collection.name)),
         ]);

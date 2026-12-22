@@ -93,8 +93,28 @@ test('admin transaction listing searches related records, paginates, and include
   assert.deepEqual(projection.transactionId, {
     $ifNull: ['$payment.stripePaymentIntentId', null],
   });
+  assert.deepEqual(projection.paymentId, {
+    $cond: [
+      { $ifNull: ['$payment._id', false] },
+      { $toString: '$payment._id' },
+      null,
+    ],
+  });
+  assert.deepEqual(projection.manager.$cond[1], {
+    id: '$manager.id',
+    name: '$manager.name',
+  });
   assert.deepEqual(projection.paymentMethod, {
     $ifNull: ['$payment.paymentMethod', null],
+  });
+  assert.deepEqual(projection.paymentStatus, {
+    $ifNull: ['$payment.status', '$paymentStatus'],
+  });
+  assert.deepEqual(projection.refundStatus, {
+    $ifNull: ['$payment.refundStatus', null],
+  });
+  assert.deepEqual(projection.refundAmount.$cond[1], {
+    $divide: ['$payment.refundAmount', 100],
   });
   assert.deepEqual(projection.paymentDate, {
     $ifNull: ['$payment.paidAt', { $ifNull: ['$payment.createdAt', null] }],

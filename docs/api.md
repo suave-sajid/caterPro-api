@@ -307,7 +307,7 @@ These manager routes are read-only; payment status can be changed to `paid` only
 
 Payment history accepts `page` (default `1`), `limit` (default `20`, maximum `100`), `status` (`pending`, `paid`, `failed`, `cancelled`, or `refunded`), `search` (customer name, payment ID, booking ID, or transaction ID), and inclusive `paymentDateFrom`/`paymentDateTo` calendar dates (`YYYY-MM-DD`). Amounts are returned in BDT; payment records store integer paisa internally. `transactionId` is the Stripe PaymentIntent ID recorded from a verified payment webhook. For new successful payments, `paymentMethod` stores the actual method type returned by the expanded PaymentIntent; older records remain `null` if that method was never saved.
 
-The summary counts `paid` Payment records only when their related booking is completed and belongs to the authenticated manager. Revenue is summed from the verified Payment amount (stored in paisa), not from the booking's price or payment-status flag. `monthlyRevenue` groups verified payments by payment month (UTC), covering the current month and the preceding 11 months with zero-filled months. Pending counts and outstanding totals include completed bookings with `paymentStatus: "due"` and no verified paid Payment record. The pending list's `eventName` uses the selected package name because bookings do not store a separate event name. Empty results return zero-valued summary fields and empty paginated item arrays.
+The summary counts `paid` Payment records only when their related booking is completed and belongs to the authenticated manager. Revenue is summed from the verified Payment amount (stored in paisa), not from the booking's price or payment-status flag, and excludes payments with a successfully confirmed refund. `monthlyRevenue` groups verified payments by payment month (UTC), covering the current month and the preceding 11 months with zero-filled months. Pending counts and outstanding totals include completed bookings with `paymentStatus: "due"` and no verified paid Payment record. The pending list's `eventName` uses the selected package name because bookings do not store a separate event name. Empty results return zero-valued summary fields and empty paginated item arrays.
 
 The summary response includes `totalReceivedRevenue`, `totalSuccessfulPayments`, `totalPendingPayments`, `totalOutstandingAmount`, `currency`, and `monthlyRevenue`:
 
@@ -446,7 +446,7 @@ All routes in this section require an Admin JWT.
 | GET | `/admin/dashboard` | Returns total customers, managers, packages, bookings, completed events, verified revenue, and completed bookings awaiting payment |
 | GET | `/admin/analytics` | Returns monthly bookings, monthly verified revenue, booking status distribution, and the ten most popular packages |
 
-Dashboard and analytics results use MongoDB aggregation pipelines. Monthly bookings are grouped by booking creation month; verified revenue is grouped by event month and includes only completed bookings marked `paymentStatus: "paid"`. The revenue total uses the same completed/paid rule. The signed Stripe webhook is the only flow that marks a completed booking paid; frontend redirects do not update payment status or verified revenue.
+Dashboard and analytics results use MongoDB aggregation pipelines. Monthly bookings are grouped by booking creation month; verified revenue is grouped by event month and includes only completed bookings marked `paymentStatus: "paid"`, net of successfully confirmed refund amounts. The revenue total uses the same completed/paid rule. The signed Stripe webhook is the only flow that marks a completed booking paid; frontend redirects do not update payment status or verified revenue.
 
 ### Transactions and payment monitoring
 
@@ -455,9 +455,22 @@ Dashboard and analytics results use MongoDB aggregation pipelines. Monthly booki
 | GET | `/admin/transactions` | Lists booking payment records; supports pagination, `search` (booking ID, customer name/email, package name), and `paymentStatus` (`not_due`, `due`, or `paid`) |
 | GET | `/admin/transactions/summary` | Returns successful payment count, verified revenue, pending payment count, and `failedPayments: null` |
 | GET | `/admin/transactions/:id` | Gets payment details for a booking |
+| POST | `/admin/transactions/:id/refund` | Admin-only full refund for a Payment record ID |
 | GET | `/admin/transactions/awaiting-payment` | Lists completed bookings with payment due |
 
-These admin transaction records join each booking to its latest Payment record when one exists. The response includes the PaymentIntent `transactionId`, saved `paymentMethod`, and `paymentDate` (paid timestamp, or payment-attempt creation time); unavailable values remain `null`, including methods not saved on older records. `bookingId` remains available in the API and details response. `bookingAmount` is the booking's stored total, not a gateway-confirmed transaction amount. Booking payment status is updated only by the verified Stripe webhook. Failed payment attempts are not tracked by the booking summary, so it returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted booking values `not_due`, `due`, and `paid`.
+These admin transaction records join each booking to its latest Payment record when one exists. The response includes `paymentId` (the internal Payment record ID), `manager`, the PaymentIntent `transactionId`, saved `paymentMethod`, `paymentDate`, and refund fields (`refundStatus`, `refundAmount`, `refundReason`, `refundRequestedAt`, `refundedAt`); unavailable values remain `null`. `bookingId` remains available in the API and details response. `paymentAmount` is the amount recorded in Payment, in BDT; `bookingAmount` is the booking's stored total. Refunds never modify historical booking totals. Booking payment status is updated only by the verified Stripe checkout webhook; Payment status becomes `refunded` only after a full refund is confirmed by Stripe. Failed payment attempts are not tracked by the booking summary, so it returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted booking values `not_due`, `due`, and `paid`.
+
+Refund requests require the Payment record ID from `paymentId` and accept exactly one Stripe reason: `requested_by_customer`, `duplicate`, or `fraudulent`. The server reads the full paisa amount and PaymentIntent ID from MongoDB; clients cannot specify an amount. The API reserves a pending state atomically and sends a Stripe idempotency key. It returns `202` with `refundStatus: "pending"`; only signed Stripe refund events can complete or fail the refund. A pending or successful refund cannot be initiated again. A failed Stripe refund can be retried only when Stripe returned a refund ID; an API failure without a confirmed refund ID stays blocked for review to avoid a duplicate charge-back. Customers receive in-app notifications when a refund is initiated, completed, or fails.
+
+```http
+POST /api/v1/admin/transactions/64b64c0f9f1f1f1f1f1f2222/refund
+Authorization: Bearer <Admin Better Auth JWT>
+Content-Type: application/json
+
+{
+  "reason": "requested_by_customer"
+}
+```
 
 ## Customer payments
 
@@ -499,9 +512,9 @@ Payment history uses the same standard response envelope with `data.items` and `
 
 ### Payment lifecycle and Stripe webhook
 
-The public webhook remains `POST /api/payments/webhook`. Stripe signs the raw JSON request; the API verifies the `Stripe-Signature` header with `STRIPE_WEBHOOK_SECRET`. Handled events are `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `checkout.session.expired`. The API verifies the signed session's booking, customer, manager, currency, and amount against the stored Payment and Booking records. Only a verified session with Stripe `payment_status: "paid"` marks the Payment and completed booking paid. The webhook records the Checkout Session ID, PaymentIntent ID, actual PaymentIntent method type, amount, currency, and payment date. Duplicate deliveries are idempotent; failed/expired sessions remain unpaid and may be retried. Frontend success redirects never verify or mark a payment.
+The public webhook remains `POST /api/payments/webhook`. Stripe signs the raw JSON request; the API verifies the `Stripe-Signature` header with `STRIPE_WEBHOOK_SECRET`. Checkout events remain `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `checkout.session.expired`. Refund events handled are `refund.created`, `refund.updated`, and `refund.failed`. The API verifies a refund against its stored PaymentIntent, internal Payment ID, request ID, full amount, and currency. Duplicate and stale events cannot change a completed refund back to pending or failed. A full refund marks Payment `refunded` only after Stripe reports `succeeded`; a failed refund leaves the Payment `paid`. The webhook records the Stripe refund ID and refund timestamp. Frontend success redirects never verify or mark a payment.
 
-The same Payment records power manager payment history and revenue. Verified paid records contribute to manager revenue and are excluded from pending payments.
+The same Payment records power manager payment history and revenue. Verified paid records contribute to manager revenue and are excluded from pending payments; confirmed refunded records are excluded from admin and manager revenue. Booking totals remain unchanged.
 
 ### Environment variables and Stripe test mode
 
@@ -509,18 +522,18 @@ Copy `.env.example` to `.env` and set:
 
 | Variable | Required for | Example |
 |---|---|---|
-| `STRIPE_SECRET_KEY` | Creating Checkout Sessions | `sk_test_...` |
-| `STRIPE_WEBHOOK_SECRET` | Verifying webhook events | `whsec_...` |
+| `STRIPE_SECRET_KEY` | Creating Checkout Sessions and refunds | `sk_test_...` |
+| `STRIPE_WEBHOOK_SECRET` | Verifying checkout and refund webhook events | `whsec_...` |
 | `STRIPE_CHECKOUT_SUCCESS_URL` | Checkout redirect configuration | `http://localhost:3000/payment/success?session_id={CHECKOUT_SESSION_ID}` |
 | `STRIPE_CHECKOUT_CANCEL_URL` | Checkout redirect configuration | `http://localhost:3000/payment/cancel` |
 
-Use Stripe test-mode keys only in local development. Run the API on the port configured by `PORT` (the example is `3001`), then forward signed test events to that same port with the Stripe CLI:
+Use Stripe test-mode keys only in local development. In Stripe Dashboard, configure the webhook endpoint `https://<api-host>/api/payments/webhook` to subscribe to the four existing checkout events and `refund.created`, `refund.updated`, and `refund.failed`. Run the API on the port configured by `PORT` (the example is `3001`), then forward signed test events to that same port with the Stripe CLI:
 
 ```sh
-stripe listen --forward-to localhost:3001/api/payments/webhook
+stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired,refund.created,refund.updated,refund.failed --forward-to localhost:3001/api/payments/webhook
 ```
 
-Set the backend's `STRIPE_WEBHOOK_SECRET` to the signing secret printed by the currently running `stripe listen` process, then restart the API so it loads that value. Stripe CLI generates a listener signing secret for each new `stripe listen` session; if it does not match the backend value, the API rejects deliveries with `400 INVALID_STRIPE_SIGNATURE` and leaves payment status unchanged. Use Stripe's test card `4242 4242 4242 4242` with a future expiry and any CVC to complete a test Checkout. Never place secret keys in frontend code or commit them to the repository. The legacy `POST /api/payments/checkout` alias remains available for compatibility.
+Set the backend's `STRIPE_WEBHOOK_SECRET` to the signing secret printed by the currently running `stripe listen` process, then restart the API so it loads that value. Stripe CLI generates a listener signing secret for each new `stripe listen` session; if it does not match the backend value, the API rejects deliveries with `400 INVALID_STRIPE_SIGNATURE` and leaves payment status unchanged. Use Stripe's test card `4242 4242 4242 4242` with a future expiry and any CVC to complete a test Checkout, then use an Admin account to initiate a full refund from `/dashboard/admin/transactions`. Verify the pending state and customer in-app notification, then confirm the Stripe refund webhook changes Payment to `refunded` and excludes its amount from admin and manager revenue. The automated suite covers unpaid and unauthorized requests, duplicate/concurrent requests, Stripe API failures, pending/success/failed events, stale/partial event rejection, analytics, and customer notification delivery: run `npm test` from `caterpro-api`. Never place secret keys in frontend code or commit them to the repository. The legacy `POST /api/payments/checkout` alias remains available for compatibility.
 
 ## Customer dashboard and profile
 

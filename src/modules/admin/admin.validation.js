@@ -30,3 +30,7 @@ export const customerIdParamsSchema = z.object({
 export const transactionIdParamsSchema = z.object({
   id: objectId,
 }).strict();
+
+export const refundRequestSchema = z.object({
+  reason: z.enum(['requested_by_customer', 'duplicate', 'fraudulent']),
+}).strict();

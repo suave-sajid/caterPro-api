@@ -232,7 +232,13 @@ export function buildManagerPaymentSummaryPipeline(
   assertManagerId(managerId);
   const { startDate, endDate } = getRevenueMonthRange(now);
   return [
-    { $match: { managerId, status: 'paid' } },
+    {
+      $match: {
+        managerId,
+        status: 'paid',
+        refundStatus: { $ne: 'succeeded' },
+      },
+    },
     ...paymentBookingLookupStage(managerId, bookingCollectionName),
     { $match: { 'booking.bookingStatus': 'completed' } },
     {

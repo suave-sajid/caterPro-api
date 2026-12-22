@@ -10,6 +10,7 @@ const transactionId = '64b64c0f9f1f1f1f1f1f2222';
 
 async function requestWithAdminRouter(router, action) {
   const app = express();
+  app.use(express.json());
   app.use('/api/v1/admin', router);
   app.use(errorHandler);
   const server = app.listen(0);
@@ -41,6 +42,7 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     'listTransactions',
     'getTransactionSummary',
     'getTransaction',
+    'requestRefund',
     'listAwaitingPayment',
     'listCustomers',
     'getCustomerDetails',
@@ -78,6 +80,19 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     response = await fetch(`${url}/transactions/${transactionId}`);
     assert.equal(response.status, 200);
     assert.equal((await response.json()).data.method, 'getTransaction');
+    response = await fetch(`${url}/transactions/${transactionId}/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'requested_by_customer' }),
+    });
+    assert.equal(response.status, 202);
+    assert.equal((await response.json()).data.method, 'requestRefund');
+    response = await fetch(`${url}/transactions/${transactionId}/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'not-a-stripe-reason' }),
+    });
+    assert.equal(response.status, 400);
   });
 
   assert.deepEqual(calls.map(([method]) => method), [
@@ -91,6 +106,7 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
     'getTransactionSummary',
     'listAwaitingPayment',
     'getTransaction',
+    'requestRefund',
   ]);
   assert.deepEqual(calls[3], ['listCategories']);
   assert.deepEqual(calls[4][1], {
@@ -109,6 +125,12 @@ test('admin overview, dashboard, analytics, transactions, and awaiting-payment e
   assert.deepEqual(calls[7], ['getTransactionSummary']);
   assert.deepEqual(calls[8][1], { page: 3, limit: 7 });
   assert.equal(calls[9][1], transactionId);
+  assert.deepEqual(calls[10], [
+    'requestRefund',
+    transactionId,
+    'requested_by_customer',
+    'admin-1',
+  ]);
 });
 
 test('admin endpoints reject non-admin and unauthenticated callers', async () => {
@@ -127,6 +149,12 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
     assert.equal(transactionsResponse.status, 403);
     const transactionSummaryResponse = await fetch(`${url}/transactions/summary`);
     assert.equal(transactionSummaryResponse.status, 403);
+    const refundResponse = await fetch(`${url}/transactions/${transactionId}/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'duplicate' }),
+    });
+    assert.equal(refundResponse.status, 403);
   });
 
   await requestWithAdminRouter(createAdminRouter(), async (url) => {
@@ -142,5 +170,22 @@ test('admin endpoints reject non-admin and unauthenticated callers', async () =>
     assert.equal(transactionsResponse.status, 401);
     const transactionSummaryResponse = await fetch(`${url}/transactions/summary`);
     assert.equal(transactionSummaryResponse.status, 401);
+    const refundResponse = await fetch(`${url}/transactions/${transactionId}/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'duplicate' }),
+    });
+    assert.equal(refundResponse.status, 401);
+  });
+
+  await requestWithAdminRouter(createAdminRouter({
+    authenticate: authenticateAs({ id: 'customer-1', role: 'Customer' }),
+  }), async (url) => {
+    const response = await fetch(`${url}/transactions/${transactionId}/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'requested_by_customer' }),
+    });
+    assert.equal(response.status, 403);
   });
 });

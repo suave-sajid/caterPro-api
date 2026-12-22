@@ -248,6 +248,113 @@ export function createPaymentRepository({
       return paymentModel.findOne({ stripeSessionId }).lean();
     },
 
+    findById(id) {
+      return paymentModel.findById(id).lean();
+    },
+
+    claimRefund(payment, { reason, adminId, requestId, requestedAt }) {
+      return paymentModel.findOneAndUpdate({
+        _id: payment._id,
+        status: 'paid',
+        stripePaymentIntentId: payment.stripePaymentIntentId,
+        amount: payment.amount,
+        refundStatus: { $nin: ['pending', 'succeeded'] },
+        $or: [
+          { refundStatus: { $ne: 'failed' } },
+          { stripeRefundId: { $type: 'string' } },
+        ],
+      }, {
+        $set: {
+          refundAmount: payment.amount,
+          refundReason: reason,
+          refundStatus: 'pending',
+          refundRequestedBy: adminId,
+          refundRequestedAt: requestedAt,
+          refundRequestId: requestId,
+        },
+        $unset: {
+          stripeRefundId: 1,
+          refundedAt: 1,
+        },
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+
+    saveStripeRefundId(paymentId, requestId, stripeRefundId) {
+      return paymentModel.findOneAndUpdate({
+        _id: paymentId,
+        refundRequestId: requestId,
+        refundStatus: 'pending',
+      }, {
+        $set: { stripeRefundId },
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+
+    markRefundRequestFailed(paymentId, requestId) {
+      return paymentModel.findOneAndUpdate({
+        _id: paymentId,
+        refundRequestId: requestId,
+        refundStatus: 'pending',
+      }, {
+        $set: { refundStatus: 'failed' },
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+
+    async findRefundForWebhook({ stripeRefundId, paymentId, requestId }) {
+      if (stripeRefundId) {
+        const payment = await paymentModel.findOne({ stripeRefundId }).lean();
+        if (payment) return payment;
+      }
+      if (
+        typeof paymentId === 'string'
+        && /^[a-f\d]{24}$/i.test(paymentId)
+        && typeof requestId === 'string'
+      ) {
+        return paymentModel.findOne({
+          _id: paymentId,
+          refundRequestId: requestId,
+        }).lean();
+      }
+      return null;
+    },
+
+    applyRefundWebhook({
+      paymentId,
+      requestId,
+      stripeRefundId,
+      paymentIntentId,
+      status,
+      refundedAt,
+    }) {
+      const filter = {
+        _id: paymentId,
+        stripePaymentIntentId: paymentIntentId,
+        refundRequestId: requestId,
+        refundStatus: { $ne: 'succeeded' },
+      };
+      if (status === 'pending') filter.refundStatus = 'pending';
+      return paymentModel.findOneAndUpdate(filter, {
+        $set: {
+          stripeRefundId,
+          refundStatus: status,
+          ...(status === 'succeeded'
+            ? { status: 'refunded', refundedAt }
+            : {}),
+        },
+      }, {
+        new: true,
+        runValidators: true,
+      }).lean();
+    },
+
     create(data) {
       return paymentModel.create(data);
     },

@@ -119,3 +119,51 @@ test('paid payment updates persist the transaction ID and payment method', async
     paymentMethod: 'card',
   });
 });
+
+test('refund claim is atomic, limited to the paid stored amount, and records the admin request', async () => {
+  const payment = {
+    _id: paymentId,
+    status: 'paid',
+    amount: 12500,
+    stripePaymentIntentId: 'pi_test_123',
+  };
+  const request = {
+    reason: 'duplicate',
+    adminId: 'admin-1',
+    requestId: 'refund-request-1',
+    requestedAt: new Date('2026-12-22T00:00:00.000Z'),
+  };
+  let update;
+  const repository = createPaymentRepository({
+    paymentModel: {
+      findOneAndUpdate(...args) {
+        update = args;
+        return { lean: async () => ({}) };
+      },
+    },
+  });
+
+  await repository.claimRefund(payment, request);
+
+  assert.deepEqual(update[0], {
+    _id: paymentId,
+    status: 'paid',
+    stripePaymentIntentId: 'pi_test_123',
+    amount: 12500,
+    refundStatus: { $nin: ['pending', 'succeeded'] },
+    $or: [
+      { refundStatus: { $ne: 'failed' } },
+      { stripeRefundId: { $type: 'string' } },
+    ],
+  });
+  assert.deepEqual(update[1].$set, {
+    refundAmount: 12500,
+    refundReason: 'duplicate',
+    refundStatus: 'pending',
+    refundRequestedBy: 'admin-1',
+    refundRequestedAt: request.requestedAt,
+    refundRequestId: 'refund-request-1',
+  });
+  assert.deepEqual(update[1].$unset, { stripeRefundId: 1, refundedAt: 1 });
+  assert.deepEqual(update[2], { new: true, runValidators: true });
+});

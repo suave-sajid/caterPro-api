@@ -191,3 +191,32 @@ test('payment-success notifications require a completed booking marked paid', as
     (error) => error.code === 'PAYMENT_NOT_VERIFIED',
   );
 });
+
+test('refund lifecycle notifications are customer-scoped and idempotent per request', async () => {
+  const created = [];
+  const service = createNotificationService({
+    async createIfAbsent(data) {
+      created.push(data);
+      return data;
+    },
+  });
+  const payment = {
+    _id: 'payment-1',
+    bookingId: booking._id,
+    customerId: booking.customerId,
+    refundRequestId: 'refund-request-1',
+  };
+
+  await service.notifyRefundInitiated(payment);
+  await service.notifyRefundCompleted(payment);
+  await service.notifyRefundFailed(payment);
+
+  assert.deepEqual(created.map(({ recipientRole, recipientId, type, eventKey }) => (
+    [recipientRole, recipientId, type, eventKey]
+  )), [
+    ['customer', 'customer-1', 'refund_initiated', 'payment:payment-1:refund:refund-request-1:initiated'],
+    ['customer', 'customer-1', 'refund_completed', 'payment:payment-1:refund:refund-request-1:completed'],
+    ['customer', 'customer-1', 'refund_failed', 'payment:payment-1:refund:refund-request-1:failed'],
+  ]);
+  assert.ok(created.every(({ bookingId }) => bookingId === booking._id));
+});
