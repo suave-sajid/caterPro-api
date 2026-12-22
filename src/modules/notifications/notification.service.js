@@ -22,6 +22,8 @@ const customerMessages = {
   event_completed: 'Your event has been marked as completed.',
   event_progress_updated: 'Your event booking has been marked as completed.',
   payment_successful: 'Payment for your completed booking was successful.',
+  booking_issue_submitted: 'Your booking issue has been submitted.',
+  booking_issue_under_review: 'Your booking issue is under review.',
 };
 
 function stringId(value) {
@@ -245,6 +247,47 @@ export function createNotificationService(
         eventKey: `payment:${stringId(payment)}:refund:${payment.refundRequestId}:failed`,
         type: 'refund_failed',
         message: 'Your refund could not be completed. Please contact CaterPro support.',
+      });
+    },
+
+    notifyBookingIssueSubmitted(issue) {
+      return createForRecipient({
+        recipientId: issue.customerId,
+        recipientRole: 'customer',
+        bookingId: issue.bookingId,
+        eventKey: `booking-issue:${stringId(issue)}:submitted`,
+        type: 'booking_issue_submitted',
+        message: customerMessages.booking_issue_submitted,
+      });
+    },
+
+    notifyBookingIssueStatusChanged(issue) {
+      const typeByStatus = {
+        'Under Review': 'booking_issue_under_review',
+        Resolved: 'booking_issue_resolved',
+        Dismissed: 'booking_issue_dismissed',
+      };
+      const type = typeByStatus[issue.status];
+      if (!type) return Promise.resolve(null);
+
+      const latestChange = issue.statusHistory?.at(-1);
+      const changedAt = new Date(
+        latestChange?.changedAt ?? issue.updatedAt ?? Date.now(),
+      ).getTime();
+      const historyLength = issue.statusHistory?.length ?? 0;
+      const message = issue.status === 'Resolved'
+        ? `Your booking issue has been resolved: ${issue.resolutionMessage}`
+        : issue.status === 'Dismissed'
+          ? `Your booking issue was dismissed: ${issue.resolutionMessage}`
+          : customerMessages[type];
+
+      return createForRecipient({
+        recipientId: issue.customerId,
+        recipientRole: 'customer',
+        bookingId: issue.bookingId,
+        eventKey: `booking-issue:${stringId(issue)}:status:${issue.status}:${changedAt}:${historyLength}`,
+        type,
+        message: message.slice(0, 300),
       });
     },
 

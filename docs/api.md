@@ -263,6 +263,89 @@ Authorization: Bearer <Better Auth JWT>
 
 The admin booking list additionally supports `managerId`, `eventDateFrom`, `eventDateTo`, `bookingStatus`, `paymentStatus`, and `customerName`. Date bounds are inclusive ISO 8601 timestamps with timezone; `customerName` searches customer accounts. Pagination remains capped at 100.
 
+## Booking issues
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| POST | `/customer/booking-issues` | Customer | Reports an issue for the customer's own confirmed or active booking |
+| GET | `/customer/booking-issues` | Customer | Lists the authenticated customer's issues with pagination |
+| GET | `/customer/booking-issues/:id` | Owning Customer | Gets issue status, history, and resolution messages |
+| GET | `/admin/booking-issues` | Admin | Searches and filters issues with pagination and sorting |
+| GET | `/admin/booking-issues/summary` | Admin | Returns issue totals by status |
+| GET | `/admin/booking-issues/:id` | Admin | Gets issue details, including private admin notes |
+| PATCH | `/admin/booking-issues/:id/status` | Admin | Changes status and records status history |
+| PATCH | `/admin/booking-issues/:id/notes` | Admin | Creates or replaces private admin notes |
+
+Issue types are `Service Not Delivered`, `Service Quality`, `Incorrect Menu`, `Payment Issue`, `Manager Misconduct`, `Booking Issue`, and `Other`. Statuses are `Open`, `Under Review`, `Resolved`, and `Dismissed`. Customers cannot supply customer or manager IDs; both are derived from the authenticated customer and booking. Only bookings whose event status is `confirmed`, `preparation`, `in_progress`, or `completed` can be reported. At most one `Open` or `Under Review` issue is allowed per booking. Admins may move issues to any status; a resolution message is required for `Resolved` or `Dismissed`. Reopening clears current resolution fields but preserves the message in status history. Admin notes never appear in customer responses. Issue handling does not update booking or payment status.
+
+Admin list filters include `search` (description, booking ID, issue ID, customer ID, or manager ID), `status`, and `type`. Sort values are `created_desc` (default), `created_asc`, `updated_desc`, `updated_asc`, `status_asc`, and `status_desc`. Both customer and admin lists accept `page` (default `1`) and `limit` (default `20`, maximum `100`).
+
+Submit an issue:
+
+```http
+POST /api/v1/customer/booking-issues
+Authorization: Bearer <Better Auth JWT>
+Content-Type: application/json
+
+{
+  "bookingId": "64b64c0f9f1f1f1f1f1f2222",
+  "type": "Service Quality",
+  "description": "Some included menu items were missing."
+}
+```
+
+Customer issue responses contain `id`, `bookingId`, `customerId`, `managerId`, `type`, `description`, `status`, `resolutionMessage`, `statusHistory`, `createdAt`, and `updatedAt`; they omit `adminNotes`, `resolvedBy`, and internal active-issue metadata:
+
+```json
+{
+  "success": true,
+  "message": "Booking issue submitted.",
+  "data": {
+    "id": "64b64c0f9f1f1f1f1f1f3333",
+    "bookingId": "64b64c0f9f1f1f1f1f1f2222",
+    "customerId": "customer-1",
+    "managerId": "manager-1",
+    "type": "Service Quality",
+    "description": "Some included menu items were missing.",
+    "status": "Open",
+    "resolutionMessage": null,
+    "statusHistory": [
+      {
+        "fromStatus": null,
+        "toStatus": "Open",
+        "changedByRole": "customer",
+        "changedAt": "2026-12-02T00:00:00.000Z",
+        "resolutionMessage": null
+      }
+    ],
+    "createdAt": "2026-12-02T00:00:00.000Z",
+    "updatedAt": "2026-12-02T00:00:00.000Z"
+  },
+  "error": null
+}
+```
+
+Set an issue under review:
+
+```http
+PATCH /api/v1/admin/booking-issues/64b64c0f9f1f1f1f1f1f3333/status
+Authorization: Bearer <Better Auth JWT>
+Content-Type: application/json
+
+{ "status": "Under Review" }
+```
+
+Resolve or dismiss with a customer-facing message:
+
+```json
+{
+  "status": "Resolved",
+  "resolutionMessage": "The missing menu items were delivered."
+}
+```
+
+`GET /admin/booking-issues/summary` returns `totalIssues`, `openIssues`, `underReviewIssues`, `resolvedIssues`, and `dismissedIssues`. Customers receive in-app notifications when an issue is submitted, moved under review, resolved, or dismissed. Notification failures do not undo issue changes.
+
 ## Customer reviews and testimonials
 
 | Method | Path | Access | Behavior |

@@ -64,6 +64,18 @@ test('main app mounts all API modules with CORS', async () => {
     assert.equal(customerOverview.status, 401);
     assert.equal((await customerOverview.json()).error.code, 'UNAUTHENTICATED');
 
+    const customerBookingIssues = await fetch(
+      `${baseUrl}/api/v1/customer/booking-issues`,
+    );
+    assert.equal(customerBookingIssues.status, 401);
+    assert.equal((await customerBookingIssues.json()).error.code, 'UNAUTHENTICATED');
+
+    const adminBookingIssues = await fetch(
+      `${baseUrl}/api/v1/admin/booking-issues/summary`,
+    );
+    assert.equal(adminBookingIssues.status, 401);
+    assert.equal((await adminBookingIssues.json()).error.code, 'UNAUTHENTICATED');
+
     const customerBookings = await fetch(`${baseUrl}/api/v1/customer/bookings`);
     assert.equal(customerBookings.status, 401);
     assert.equal((await customerBookings.json()).error.code, 'UNAUTHENTICATED');

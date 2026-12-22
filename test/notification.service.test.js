@@ -220,3 +220,54 @@ test('refund lifecycle notifications are customer-scoped and idempotent per requ
   ]);
   assert.ok(created.every(({ bookingId }) => bookingId === booking._id));
 });
+
+test('booking issue notifications target the customer with issue-specific idempotency keys', async () => {
+  const created = [];
+  const service = createNotificationService({
+    async createIfAbsent(data) {
+      created.push(data);
+      return data;
+    },
+  });
+  const issue = {
+    _id: 'issue-1',
+    bookingId: booking._id,
+    customerId: booking.customerId,
+    status: 'Open',
+    resolutionMessage: 'The missing items were delivered.',
+    statusHistory: [{
+      changedAt: new Date('2026-12-02T00:00:00.000Z'),
+    }],
+  };
+
+  await service.notifyBookingIssueSubmitted(issue);
+  await service.notifyBookingIssueStatusChanged({
+    ...issue,
+    status: 'Under Review',
+  });
+  await service.notifyBookingIssueStatusChanged({
+    ...issue,
+    status: 'Resolved',
+  });
+  await service.notifyBookingIssueStatusChanged({
+    ...issue,
+    status: 'Dismissed',
+  });
+
+  assert.deepEqual(created.map(({ recipientRole, recipientId, type }) => (
+    [recipientRole, recipientId, type]
+  )), [
+    ['customer', 'customer-1', 'booking_issue_submitted'],
+    ['customer', 'customer-1', 'booking_issue_under_review'],
+    ['customer', 'customer-1', 'booking_issue_resolved'],
+    ['customer', 'customer-1', 'booking_issue_dismissed'],
+  ]);
+  assert.deepEqual(created.map(({ eventKey }) => eventKey), [
+    'booking-issue:issue-1:submitted',
+    'booking-issue:issue-1:status:Under Review:1796169600000:1',
+    'booking-issue:issue-1:status:Resolved:1796169600000:1',
+    'booking-issue:issue-1:status:Dismissed:1796169600000:1',
+  ]);
+  assert.equal(created[2].message, 'Your booking issue has been resolved: The missing items were delivered.');
+  assert.ok(created.every(({ bookingId }) => bookingId === booking._id));
+});

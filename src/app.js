@@ -18,6 +18,7 @@ import paymentWebhookRoutes from './modules/payments/payment.webhook.routes.js';
 import reviewRoutes from './modules/reviews/review.routes.js';
 import managerApplicationRoutes from './modules/manager-applications/manager-application.routes.js';
 import assistantRoutes from './modules/assistant/assistant.routes.js';
+import bookingIssueRoutes from './modules/booking-issues/booking-issue.routes.js';
 
 const app = express();
 
@@ -42,6 +43,7 @@ app.use('/api/v1/manager-applications', managerApplicationRoutes);
 app.use('/api/v1/assistant', assistantRoutes);
 app.use('/api/v1/manager', managerRoutes);
 app.use('/api/v1/reviews', reviewRoutes);
+app.use('/api/v1', bookingIssueRoutes);
 app.use('/api/payments', paymentRoutes);
 
 app.use(notFound);
