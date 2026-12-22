@@ -176,6 +176,21 @@ export function createPaymentService({
     }
   }
 
+  async function retrievePaymentMethod(stripe, paymentIntentId) {
+    try {
+      const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, {
+        expand: ['payment_method'],
+      });
+      const paymentMethod = paymentIntent?.payment_method;
+      return paymentMethod && typeof paymentMethod === 'object'
+        && typeof paymentMethod.type === 'string'
+        ? paymentMethod.type
+        : null;
+    } catch {
+      throw stripeApiError();
+    }
+  }
+
   function requireCustomerId(customerId) {
     if (typeof customerId !== 'string' || customerId.length === 0) {
       throw new AppError('Authentication is required.', 401, 'UNAUTHENTICATED');
@@ -339,16 +354,20 @@ export function createPaymentService({
           return { received: true, processed: false };
         }
 
+        const paymentIntentId = typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : session.payment_intent?.id;
+        const paymentMethod = payment.status !== 'paid' && paymentIntentId
+          ? await retrievePaymentMethod(stripe, paymentIntentId)
+          : null;
         let isPaid = payment.status === 'paid';
         let processed = false;
         if (!isPaid) {
-          const paymentIntentId = typeof session.payment_intent === 'string'
-            ? session.payment_intent
-            : session.payment_intent?.id;
           const updatedPayment = await payments.markPaidForSession(
             session.id,
             new Date(),
             paymentIntentId,
+            paymentMethod,
           );
           isPaid = Boolean(updatedPayment);
           processed = isPaid;

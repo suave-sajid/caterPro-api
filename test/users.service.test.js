@@ -77,9 +77,12 @@ test('admin user service supports manager authorization, safe role updates, and 
   ]);
 });
 
-test('admin user service prevents role changes to administrator accounts', async () => {
+test('admin user service can assign Admin but protects existing administrator accounts', async () => {
   const { service, calls } = createHarness();
 
+  const promoted = await service.updateRole('customer-1', 'Admin');
+  assert.equal(promoted.role, 'Admin');
+  assert.equal(promoted.password, undefined);
   await assert.rejects(
     service.updateRole('admin-1', 'Customer'),
     (error) => error.statusCode === 403 && error.code === 'ROLE_CHANGE_FORBIDDEN',
@@ -88,11 +91,9 @@ test('admin user service prevents role changes to administrator accounts', async
     service.authorizeManager('admin-1'),
     (error) => error.statusCode === 403 && error.code === 'ROLE_CHANGE_FORBIDDEN',
   );
-  await assert.rejects(
-    service.updateRole('customer-1', 'Admin'),
-    (error) => error.statusCode === 403 && error.code === 'ROLE_CHANGE_FORBIDDEN',
-  );
-  assert.equal(calls.some(([method]) => method === 'updateRole'), false);
+  assert.deepEqual(calls.filter(([method]) => method === 'updateRole').map(([, id, role]) => [id, role]), [
+    ['customer-1', 'Admin'],
+  ]);
 });
 
 test('only manager accounts can be activated or deactivated', async () => {

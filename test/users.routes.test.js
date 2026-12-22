@@ -133,6 +133,12 @@ test('admin user routes list, view, authorize, change roles, and toggle manager 
       body: JSON.stringify({ role: 'Customer' }),
     });
     assert.equal(response.status, 200);
+    response = await fetch(`${url}/user-2/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'Admin' }),
+    });
+    assert.equal(response.status, 200);
     response = await fetch(`${url}/user-1/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -146,20 +152,28 @@ test('admin user routes list, view, authorize, change roles, and toggle manager 
     'getById',
     'authorizeManager',
     'updateRole',
+    'updateRole',
     'setManagerActive',
   ]);
   assert.equal(calls[0][1].role, 'catering-manager');
   assert.equal(calls[3][2], 'Customer');
-  assert.equal(calls[4][2], false);
+  assert.equal(calls[4][2], 'Admin');
+  assert.equal(calls[5][2], false);
 });
 
-test('non-admin users cannot list user records', async () => {
+test('non-admin users cannot list user records or change roles', async () => {
   await requestWithUserRouter(
     createUserRouter({
       authenticate: authenticateAs({ id: 'customer-1', role: 'Customer' }),
     }),
     async (url) => {
-      const response = await fetch(url);
+      let response = await fetch(url);
+      assert.equal(response.status, 403);
+      response = await fetch(`${url}/user-2/role`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Admin' }),
+      });
       assert.equal(response.status, 403);
     },
   );
@@ -182,21 +196,28 @@ test('user list rejects invalid pagination', async () => {
   );
 });
 
-test('user role endpoint rejects administrator assignment and unknown fields', async () => {
+test('user role endpoint accepts administrator assignment and rejects unknown fields', async () => {
+  const roleUpdates = [];
   await requestWithUserRouter(
     createUserRouter({
       authenticate: authenticateAs({ id: 'admin-1', role: 'Admin' }),
       controller: createUserController({
-        async updateRole() {
-          assert.fail('invalid role payload must not reach the controller');
+        async updateRole(id, role) {
+          roleUpdates.push({ id, role });
+          return { id, role };
         },
       }),
     }),
     async (url) => {
-      for (const body of [
-        { role: 'Admin' },
-        { role: 'Catering Manager', banned: false },
-      ]) {
+      const adminResponse = await fetch(`${url}/user-1/role`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Admin' }),
+      });
+      assert.equal(adminResponse.status, 200);
+      assert.deepEqual((await adminResponse.json()).data, { id: 'user-1', role: 'Admin' });
+
+      for (const body of [{ role: 'Catering Manager', banned: false }]) {
         const response = await fetch(`${url}/user-1/role`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -206,4 +227,5 @@ test('user role endpoint rejects administrator assignment and unknown fields', a
       }
     },
   );
+  assert.deepEqual(roleUpdates, [{ id: 'user-1', role: 'Admin' }]);
 });

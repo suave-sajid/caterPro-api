@@ -13,7 +13,7 @@ export const listUsersQuerySchema = z.object({
 }).strict();
 
 export const updateUserRoleSchema = z.object({
-  role: z.enum(['Customer', 'Catering Manager']),
+  role: z.enum(['Customer', 'Catering Manager', 'Admin']),
 }).strict();
 
 export const managerStatusSchema = z.object({

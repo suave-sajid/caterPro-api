@@ -545,6 +545,7 @@ export function buildAdminTransactionFilter({ paymentStatus }, searchMatches) {
 function buildAdminTransactionRelationsPipeline({
   userCollectionName = 'user',
   packageCollectionName = CateringPackage.collection.name,
+  paymentCollectionName = Payment.collection.name,
 } = {}) {
   return [
     {
@@ -587,9 +588,31 @@ function buildAdminTransactionRelationsPipeline({
     },
     { $unwind: { path: '$package', preserveNullAndEmptyArrays: true } },
     {
+      $lookup: {
+        from: paymentCollectionName,
+        let: { bookingId: '$_id' },
+        pipeline: [
+          { $match: { $expr: { $eq: ['$bookingId', '$$bookingId'] } } },
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: 1 },
+          {
+            $project: {
+              _id: 0,
+              stripePaymentIntentId: 1,
+              paymentMethod: 1,
+              paidAt: 1,
+              createdAt: 1,
+            },
+          },
+        ],
+        as: 'payment',
+      },
+    },
+    { $unwind: { path: '$payment', preserveNullAndEmptyArrays: true } },
+    {
       $project: {
         _id: 0,
-        transactionId: { $literal: null },
+        transactionId: { $ifNull: ['$payment.stripePaymentIntentId', null] },
         bookingId: { $toString: '$_id' },
         customer: {
           $cond: [
@@ -614,9 +637,11 @@ function buildAdminTransactionRelationsPipeline({
           ],
         },
         bookingAmount: '$totalPrice',
-        paymentMethod: { $literal: null },
+        paymentMethod: { $ifNull: ['$payment.paymentMethod', null] },
         paymentStatus: 1,
-        paymentDate: { $literal: null },
+        paymentDate: {
+          $ifNull: ['$payment.paidAt', { $ifNull: ['$payment.createdAt', null] }],
+        },
         createdAt: { $ifNull: ['$createdAt', null] },
       },
     },

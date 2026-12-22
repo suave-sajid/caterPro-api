@@ -23,10 +23,11 @@ import {
   buildManagerEventListPipeline,
   createBookingRepository,
 } from '../src/modules/bookings/booking.repository.js';
+import Payment from '../src/modules/payments/payment.model.js';
 
 const bookingId = '64b64c0f9f1f1f1f1f1f2222';
 
-test('admin transaction listing searches related records, paginates, and omits unavailable gateway fields', async () => {
+test('admin transaction listing searches related records, paginates, and includes saved payment fields', async () => {
   const filters = { page: 2, limit: 5, paymentStatus: 'paid' };
   const searchMatches = {
     customerIds: ['customer-1'],
@@ -34,14 +35,14 @@ test('admin transaction listing searches related records, paginates, and omits u
     bookingId: '',
   };
   const transaction = {
-    transactionId: null,
+    transactionId: 'pi_test_123',
     bookingId,
     customer: { id: 'customer-1', name: 'Taylor Example', email: 'taylor@example.com' },
     package: { id: 'package-1', name: 'Buffet' },
     bookingAmount: 850,
-    paymentMethod: null,
+    paymentMethod: 'card',
     paymentStatus: 'paid',
-    paymentDate: null,
+    paymentDate: new Date('2026-01-02T00:00:00.000Z'),
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
   };
   const calls = [];
@@ -83,14 +84,21 @@ test('admin transaction listing searches related records, paginates, and omits u
   ]);
   assert.equal(pipeline.some((stage) => stage.$lookup?.from === 'user'), true);
   assert.equal(pipeline.some((stage) => stage.$lookup?.from === 'packages'), true);
+  assert.equal(pipeline.some((stage) => stage.$lookup?.from === Payment.collection.name), true);
   const projection = pipeline.at(-1).$project;
   assert.deepEqual(projection.package.$cond[1], {
     id: { $toString: '$package._id' },
     name: { $ifNull: ['$package.name', null] },
   });
-  assert.deepEqual(projection.transactionId, { $literal: null });
-  assert.deepEqual(projection.paymentMethod, { $literal: null });
-  assert.deepEqual(projection.paymentDate, { $literal: null });
+  assert.deepEqual(projection.transactionId, {
+    $ifNull: ['$payment.stripePaymentIntentId', null],
+  });
+  assert.deepEqual(projection.paymentMethod, {
+    $ifNull: ['$payment.paymentMethod', null],
+  });
+  assert.deepEqual(projection.paymentDate, {
+    $ifNull: ['$payment.paidAt', { $ifNull: ['$payment.createdAt', null] }],
+  });
 });
 
 test('admin transaction details read the booking payment record by booking ID', async () => {

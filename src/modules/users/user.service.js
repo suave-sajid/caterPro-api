@@ -66,9 +66,9 @@ export function createUserService(repository = userRepository) {
     },
 
     async updateRole(id, role) {
-      if (!['Customer', 'Catering Manager'].includes(role)) {
+      if (!['Customer', 'Catering Manager', 'Admin'].includes(role)) {
         throw new AppError(
-          'Only customer and catering manager roles can be assigned.',
+          'Only customer, catering manager, and admin roles can be assigned.',
           403,
           'ROLE_CHANGE_FORBIDDEN',
         );

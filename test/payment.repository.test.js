@@ -94,3 +94,28 @@ test('customer payment repository returns empty pages and not-found details safe
   assert.equal(await repository.findForCustomer(paymentId, customerId), null);
   assert.equal(await repository.findLatestForBooking(bookingId, customerId), null);
 });
+
+test('paid payment updates persist the transaction ID and payment method', async () => {
+  const paidAt = new Date('2026-12-21T00:00:00.000Z');
+  let update;
+  const paymentModel = {
+    findOneAndUpdate(...args) {
+      update = args;
+      return { lean: async () => ({}) };
+    },
+  };
+  const repository = createPaymentRepository({ paymentModel });
+
+  await repository.markPaidForSession('cs_test_123', paidAt, 'pi_test_123', 'card');
+
+  assert.deepEqual(update[0], {
+    stripeSessionId: 'cs_test_123',
+    status: { $in: ['pending', 'failed', 'cancelled'] },
+  });
+  assert.deepEqual(update[1].$set, {
+    status: 'paid',
+    paidAt,
+    stripePaymentIntentId: 'pi_test_123',
+    paymentMethod: 'card',
+  });
+});

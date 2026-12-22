@@ -305,7 +305,7 @@ These manager routes are read-only; payment status can be changed to `paid` only
 | GET | `/manager/payments/pending` | Lists completed events with payment due and no verified successful payment |
 | GET | `/manager/payments/:id` | Gets a payment, related booking, and customer name |
 
-Payment history accepts `page` (default `1`), `limit` (default `20`, maximum `100`), `status` (`pending`, `paid`, `failed`, `cancelled`, or `refunded`), `search` (customer name, payment ID, booking ID, or transaction ID), and inclusive `paymentDateFrom`/`paymentDateTo` calendar dates (`YYYY-MM-DD`). Amounts are returned in BDT; payment records store integer paisa internally. `transactionId` is the Stripe PaymentIntent ID recorded from a verified payment webhook. `paymentMethod` is `null` when the processor's actual method has not been recorded; the API does not infer a method from checkout configuration.
+Payment history accepts `page` (default `1`), `limit` (default `20`, maximum `100`), `status` (`pending`, `paid`, `failed`, `cancelled`, or `refunded`), `search` (customer name, payment ID, booking ID, or transaction ID), and inclusive `paymentDateFrom`/`paymentDateTo` calendar dates (`YYYY-MM-DD`). Amounts are returned in BDT; payment records store integer paisa internally. `transactionId` is the Stripe PaymentIntent ID recorded from a verified payment webhook. For new successful payments, `paymentMethod` stores the actual method type returned by the expanded PaymentIntent; older records remain `null` if that method was never saved.
 
 The summary counts `paid` Payment records only when their related booking is completed and belongs to the authenticated manager. Revenue is summed from the verified Payment amount (stored in paisa), not from the booking's price or payment-status flag. `monthlyRevenue` groups verified payments by payment month (UTC), covering the current month and the preceding 11 months with zero-filled months. Pending counts and outstanding totals include completed bookings with `paymentStatus: "due"` and no verified paid Payment record. The pending list's `eventName` uses the selected package name because bookings do not store a separate event name. Empty results return zero-valued summary fields and empty paginated item arrays.
 
@@ -434,10 +434,10 @@ All routes in this section require an Admin JWT.
 | GET | `/users` | Lists customers and catering managers |
 | GET | `/users/:id` | Gets a user record |
 | PATCH | `/users/:id/authorize-manager` | Promotes a customer to `Catering Manager` |
-| PATCH | `/users/:id/role` | Changes a customer or manager role |
+| PATCH | `/users/:id/role` | Changes a customer or manager to `Customer`, `Catering Manager`, or `Admin` |
 | PATCH | `/users/:id/status` | Activates/deactivates a manager with `{ "active": false }` (or `true` to reactivate) |
 
-`GET /users` supports `search` (name/email), `role` (`customer` or `catering-manager`), `status` (`active` or `inactive`), `page`, and `limit` (maximum 100). Role changes accept only `Customer` or `Catering Manager`; this API cannot grant or alter administrator roles. Manager deactivation sets Better Auth's `banned` state, and reactivation clears the ban fields.
+`GET /users` supports `search` (name/email), `role` (`customer` or `catering-manager`), `status` (`active` or `inactive`), `page`, and `limit` (maximum 100). Role changes accept `Customer`, `Catering Manager`, or `Admin`; only an Admin may call the endpoint, and existing Admin accounts cannot be changed through it. Manager deactivation sets Better Auth's `banned` state, and reactivation clears the ban fields.
 
 ### Dashboard and analytics
 
@@ -457,7 +457,7 @@ Dashboard and analytics results use MongoDB aggregation pipelines. Monthly booki
 | GET | `/admin/transactions/:id` | Gets payment details for a booking |
 | GET | `/admin/transactions/awaiting-payment` | Lists completed bookings with payment due |
 
-These admin transaction records remain read-only booking summaries and do not yet read the Payment collection. The list/detail response therefore has a null `transactionId`, `paymentMethod`, and `paymentDate`; `bookingId` identifies the source record. `bookingAmount` is the booking's stored total, not a gateway-confirmed transaction amount. Booking payment status is updated only by the verified Stripe webhook. Failed payment attempts are not tracked by the booking summary, so it returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted booking values `not_due`, `due`, and `paid`.
+These admin transaction records join each booking to its latest Payment record when one exists. The response includes the PaymentIntent `transactionId`, saved `paymentMethod`, and `paymentDate` (paid timestamp, or payment-attempt creation time); unavailable values remain `null`, including methods not saved on older records. `bookingId` remains available in the API and details response. `bookingAmount` is the booking's stored total, not a gateway-confirmed transaction amount. Booking payment status is updated only by the verified Stripe webhook. Failed payment attempts are not tracked by the booking summary, so it returns `failedPayments: null` rather than implying a zero count. Transaction lists support `page` and `limit` (maximum 100). Payment status filters are limited to persisted booking values `not_due`, `due`, and `paid`.
 
 ## Customer payments
 
@@ -470,7 +470,7 @@ All customer payment endpoints require a Customer JWT. The customer ID comes fro
 | GET | `/customers/payments/:id` | Gets one of this customer's payments and related booking details |
 | GET | `/customers/bookings/:id/payment` | Returns booking payment status and checkout eligibility |
 
-`GET /customers/payments` accepts `page` (default `1`), `limit` (default `20`, maximum `100`), `status` (`pending`, `paid`, `failed`, `cancelled`, or `refunded`), `search` (payment ID, booking ID, transaction ID, or package name), and inclusive `paymentDateFrom`/`paymentDateTo` calendar dates (`YYYY-MM-DD`). Amounts are returned in BDT; the Payment model stores integer paisa. Payment details omit Stripe secret credentials and Checkout Session IDs. `transactionId` is the PaymentIntent ID received from the verified webhook; `paymentMethod` is `null` until the processor's actual method is recorded.
+`GET /customers/payments` accepts `page` (default `1`), `limit` (default `20`, maximum `100`), `status` (`pending`, `paid`, `failed`, `cancelled`, or `refunded`), `search` (payment ID, booking ID, transaction ID, or package name), and inclusive `paymentDateFrom`/`paymentDateTo` calendar dates (`YYYY-MM-DD`). Amounts are returned in BDT; the Payment model stores integer paisa. Payment details omit Stripe secret credentials and Checkout Session IDs. `transactionId` is the PaymentIntent ID received from the verified webhook. New successful payments store the actual PaymentIntent method type; this change does not backfill methods for older records.
 
 Checkout accepts only the booking ID. The booking must belong to the customer, have `bookingStatus: "completed"` and `paymentStatus: "due"`, and must not be cancelled or already paid. The server reads `totalPrice` from MongoDB, converts it to integer paisa, and creates a BDT Checkout Session; client-supplied amounts are rejected. An open session is reused, an expired session is cancelled and retried, and failed attempts can be retried. The response contains the Stripe-hosted `checkoutUrl`.
 
@@ -499,7 +499,7 @@ Payment history uses the same standard response envelope with `data.items` and `
 
 ### Payment lifecycle and Stripe webhook
 
-The public webhook remains `POST /api/payments/webhook`. Stripe signs the raw JSON request; the API verifies the `Stripe-Signature` header with `STRIPE_WEBHOOK_SECRET`. Handled events are `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `checkout.session.expired`. The API verifies the signed session's booking, customer, manager, currency, and amount against the stored Payment and Booking records. Only a verified session with Stripe `payment_status: "paid"` marks the Payment and completed booking paid. The webhook records the Checkout Session ID, PaymentIntent ID, amount, currency, and payment date. Duplicate deliveries are idempotent; failed/expired sessions remain unpaid and may be retried. Frontend success redirects never verify or mark a payment.
+The public webhook remains `POST /api/payments/webhook`. Stripe signs the raw JSON request; the API verifies the `Stripe-Signature` header with `STRIPE_WEBHOOK_SECRET`. Handled events are `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `checkout.session.expired`. The API verifies the signed session's booking, customer, manager, currency, and amount against the stored Payment and Booking records. Only a verified session with Stripe `payment_status: "paid"` marks the Payment and completed booking paid. The webhook records the Checkout Session ID, PaymentIntent ID, actual PaymentIntent method type, amount, currency, and payment date. Duplicate deliveries are idempotent; failed/expired sessions remain unpaid and may be retried. Frontend success redirects never verify or mark a payment.
 
 The same Payment records power manager payment history and revenue. Verified paid records contribute to manager revenue and are excluded from pending payments.
 

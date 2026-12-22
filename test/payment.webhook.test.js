@@ -74,11 +74,12 @@ function createHarness({
   };
   let paymentUpdates = 0;
   let bookingUpdates = 0;
+  const paymentIntentRetrievals = [];
   const payments = {
     async findByStripeSessionId(id) {
       return id === payment.stripeSessionId ? { ...payment } : null;
     },
-    async markPaidForSession(id, paidAt, stripePaymentIntentId) {
+    async markPaidForSession(id, paidAt, stripePaymentIntentId, paymentMethod) {
       if (
         id !== payment.stripeSessionId
         || !['pending', 'failed', 'cancelled'].includes(payment.status)
@@ -88,6 +89,7 @@ function createHarness({
       if (stripePaymentIntentId) {
         payment.stripePaymentIntentId = stripePaymentIntentId;
       }
+      if (paymentMethod) payment.paymentMethod = paymentMethod;
       paymentUpdates += 1;
       return { ...payment };
     },
@@ -128,7 +130,18 @@ function createHarness({
     payments,
     notifications,
     logger: { error() {} },
-    stripeClientFactory: () => stripe,
+    stripeClientFactory: () => ({
+      webhooks: stripe.webhooks,
+      paymentIntents: {
+        async retrieve(id, options) {
+          paymentIntentRetrievals.push([id, options]);
+          return {
+            id,
+            payment_method: { id: 'pm_test_123', type: 'card' },
+          };
+        },
+      },
+    }),
     webhookSecret,
   });
 
@@ -143,6 +156,9 @@ function createHarness({
     },
     get bookingUpdates() {
       return bookingUpdates;
+    },
+    get paymentIntentRetrievals() {
+      return paymentIntentRetrievals;
     },
     async deliver(type, changes = {}, signature) {
       const signed = signedEvent(type, { ...sessionChanges, ...changes });
@@ -171,6 +187,12 @@ test('signed paid events update payment and booking once despite duplicate deliv
   assert.equal(harness.payment.status, 'paid');
   assert.ok(harness.payment.paidAt instanceof Date);
   assert.equal(harness.payment.stripePaymentIntentId, 'pi_test_123');
+  assert.equal(harness.payment.paymentMethod, 'card');
+  assert.equal(harness.paymentIntentRetrievals.length, 1);
+  assert.deepEqual(harness.paymentIntentRetrievals[0], [
+    'pi_test_123',
+    { expand: ['payment_method'] },
+  ]);
   assert.equal(harness.booking.paymentStatus, 'paid');
   assert.equal(harness.paymentUpdates, 1);
   assert.equal(harness.bookingUpdates, 1);

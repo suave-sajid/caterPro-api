@@ -264,7 +264,7 @@ export function createPaymentRepository({
       }).lean();
     },
 
-    markPaidForSession(stripeSessionId, paidAt, stripePaymentIntentId) {
+    markPaidForSession(stripeSessionId, paidAt, stripePaymentIntentId, paymentMethod) {
       return paymentModel.findOneAndUpdate({
         stripeSessionId,
         status: { $in: ['pending', 'failed', 'cancelled'] },
@@ -273,6 +273,7 @@ export function createPaymentRepository({
           status: 'paid',
           paidAt,
           ...(stripePaymentIntentId ? { stripePaymentIntentId } : {}),
+          ...(paymentMethod ? { paymentMethod } : {}),
         },
       }, {
         new: true,
